@@ -7,6 +7,18 @@ name = "millm-studio"
 version = "1.3.0"
 description = "Entorno modular desde cero en español y código para crear, entrenar, fusionar, alinear (DPO/GRPO) y exportar LLMs a GGUF v3."
 readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "valentinoflores09ar-tech" }]
+keywords = ["llm", "transformer", "pytorch", "numpy", "gguf", "grpo", "dpo", "lora", "from-scratch", "spanish"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Natural Language :: Spanish",
+]
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.24",

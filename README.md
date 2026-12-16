@@ -6,6 +6,7 @@
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![PyTorch](https://img.shields.io/badge/PyTorch-solo%20para%20entrenar-orange)
 ![NumPy](https://img.shields.io/badge/inferencia-NumPy%20puro-green)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 
 MiLLM-Studio es un entorno modular construido **desde cero en PyTorch puro** para crear, pre-entrenar, afinar (SFT completo o **LoRA**), alinear preferencias (**DPO** y **GRPO**), fusionar especialistas (**Linear / SLERP / Task Arithmetic / TIES / DARE-TIES**), exportar a **GGUF v3** y chatear en terminal o navegador con tu propio modelo en **español y programación** (`MiLLM-ES`).
 
@@ -142,6 +143,7 @@ El antiguo `millm_core.py` (API de "MiLLM-ES-Pro", capas `input_layernorm`/`post
 ```text
 MiLLM-Studio/
 ├── README.md                     # Este documento (todo el proyecto)
+├── LICENSE                       # Licencia MIT del código del proyecto
 ├── pyproject.toml                # PEP 621; dependencia runtime mínima: numpy
 ├── .gitignore                    # Excluye .pt, .gguf, .part*, out/, checkpoints/
 ├── .github/workflows/ci.yml      # CI Ubuntu: compileall, unittest, validador de recetas
@@ -794,9 +796,9 @@ python -B .agents\skills\millm-training-recipes\scripts\validate_training_script
 
 ## Licencia y créditos
 
-**Código:** el repositorio no incluye todavía un archivo `LICENSE`, así que por defecto rige *todos los derechos reservados*. Si querés que otros puedan reutilizarlo, agregá una licencia explícita (MIT o Apache-2.0 son las habituales para proyectos así).
+**Código:** licencia **MIT** (ver [`LICENSE`](./LICENSE)). Podés usar, copiar, modificar, publicar, distribuir, sublicenciar y vender copias del código, incluso con fines comerciales, siempre que conserves el aviso de copyright y la licencia. El software se entrega "tal cual", sin garantía de ningún tipo.
 
-**Datos:** cada dataset conserva su licencia (ver [Datasets y licencias](#datasets-y-licencias)). Hay fuentes sin licencia declarada y una **no comercial** (`nickrosh/Evol-Instruct-Code-80k-v1`): revisalas antes de redistribuir el corpus o usar los modelos con fines comerciales.
+**Datasets:** la licencia MIT del código **no** cubre los datos. Cada dataset conserva la suya (ver [Datasets y licencias](#datasets-y-licencias)): hay fuentes sin licencia declarada y una **no comercial** (`nickrosh/Evol-Instruct-Code-80k-v1`). Revisalas antes de redistribuir el corpus o usar los modelos con fines comerciales.
 
 **Pesos:** los checkpoints entrenados no se versionan en este repo (`.gitignore` los excluye). Si publicás un modelo, revisá las licencias del corpus que lo originó.
 
