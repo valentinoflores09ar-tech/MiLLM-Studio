@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+
+jobs:
+  test-and-validate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install runtime dependency (NumPy only)
+        run: python -m pip install --upgrade pip && pip install "numpy>=1.24"
+
+      - name: Compile Python sources
+        run: |
+          python -B -m compileall -q millm_studio tests training_scripts
+
+      - name: Run unit tests
+        run: python -B -m unittest discover -s tests -v
+
+      - name: Validate training scripts against CLI contract
+        run: python -B .agents/skills/millm-training-recipes/scripts/validate_training_scripts.py --repo .
+
+      - name: Verify CLI contract is up to date
+        run: python -B .agents/skills/millm-training-recipes/scripts/dump_cli_contract.py --repo . --check

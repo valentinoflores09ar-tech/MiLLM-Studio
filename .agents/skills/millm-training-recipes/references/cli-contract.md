@@ -1,0 +1,504 @@
+# Contrato CLI real de `millm_studio`
+
+Generado automaticamente desde `--help`; no editar a mano. Para regenerar:
+
+```powershell
+python -B .agents\skills\millm-training-recipes\scripts\dump_cli_contract.py --repo .
+```
+
+`--check` compara sin escribir y falla si la CLI real y este archivo difieren.
+
+Uso general: `python -m millm_studio <subcomando> [opciones]`.
+Cada modulo tiene su propio parser (`parse_known_args`): los flags de abajo son
+los unicos validos para ese subcomando. Defaults y semantica: ver el codigo del
+modulo correspondiente en `millm_studio/` y `references/fusion-y-eval.md`.
+
+## Resumen de flags por subcomando
+
+| Subcomando | Flags reales detectados en `--help` |
+|---|---|
+| `info` | (sin flags) |
+| `check` | (sin flags) |
+| `colab-status` | `--session` |
+| `colab-stop` | `--session` |
+| `data` | `--work_dir` `--wiki_mb` `--vocab_size` `--custom_jsonl` `--profile` |
+| `tokenizer` | `--inputs` `--output` `--vocab_size` `--min_frequency` |
+| `pretrain` | `--work_dir` `--optimizer` `--use_qk_norm` `--z_loss` `--vocab_size` `--hidden_size` `--num_layers` `--num_heads` `--num_kv_heads` `--intermediate_size` `--rope_theta` `--grad_checkpoint` `--target_steps` `--total_steps` `--batch_size` `--grad_accum` `--seq_len` `--lr` `--muon_lr` `--min_lr` `--warmup_steps` `--save_every` `--log_every` `--init_from` `--dtype` `--compile` `--rope_scaling_factor` `--chunk_mb` |
+| `sft` | `--work_dir` `--optimizer` `--epochs` `--batch_size` `--grad_accum` `--lr` `--muon_lr` `--max_samples` `--target_steps` `--log_every` `--save_every` `--lora_rank` `--lora_alpha` `--dtype` `--compile` `--grad_checkpoint` `--chunk_mb` |
+| `dpo` | `--work_dir` `--base_ckpt` `--data` `--steps` `--lr` `--beta` `--batch_size` `--grad_accum` `--chunk_mb` `--dtype` `--out_name` |
+| `grpo` | `--work_dir` `--steps` `--group_size` `--lr` `--kl_beta` `--verifier_timeout` `--chunk_mb` |
+| `reason` | `--work_dir` `--base_ckpt` `--out_name` `--steps` `--batch_size` `--grad_accum` `--lr` `--think_weight` `--chunk_mb` |
+| `merge` | `--method` `--ckpts` `--out` `--base` `--weights` `--scales` `--t` `--density` `--drop_rate` `--seed` `--chunk_mb` |
+| `export-gguf` | `--ckpt` `--tokenizer` `--out` `--quant` `--name` |
+| `eval` | `--mode` `--session` `--remote_dir` `--model_dir` `--ckpts` `--out_md` `--temperature` `--top_p` `--max_new_tokens` `--repetition_penalty` `--int8` `--prompts` `--out-md` |
+| `watch` | `--log` `--follow` `--interval` `--title` |
+| `chat` | `--mode` `--session` `--remote_dir` `--model_dir` `--ckpt` `--int8` `--temperature` `--top_p` `--max_new_tokens` `--no-think` `--force-think` `--debug` |
+| `ui` | `--host` `--port` `--model_dir` `--ckpt` `--int8` `--no-browser` |
+
+Notas de flags:
+
+- `--out_md` tambien acepta el alias `--out-md` (solo en `eval`).
+- `--chunk_mb` existe en `pretrain`, `sft`, `dpo`, `reason`, `grpo` y `merge`.
+- `--verifier_timeout` existe solo en `grpo`.
+- `--perfil` NO es flag de la CLI: es de la receta `16_eval_comparativo.py`, que lo
+  traduce a `--prompts`.
+- `python -m millm_studio.colab_runner` es un modulo de funciones sin parser.
+
+## `python -m millm_studio --help`
+
+```text
+usage: millm_studio [-h]
+                    {info,check,colab-status,colab-stop,data,tokenizer,pretrain,sft,dpo,grpo,reason,merge,export-gguf,eval,watch,chat,ui}
+                    ...
+
+MiLLM-Studio CLI
+
+positional arguments:
+  {info,check,colab-status,colab-stop,data,tokenizer,pretrain,sft,dpo,grpo,reason,merge,export-gguf,eval,watch,chat,ui}
+    info                Muestra las mejoras y arquitectura de MiLLM-Studio
+    check               Verifica entorno local, paquetes y modelos guardados
+    colab-status        Estado de la sesión de Colab
+    colab-stop          Apaga la sesión de Colab
+    data                Ejecuta módulo data (usa --help tras el subcomando)
+    tokenizer           Ejecuta módulo tokenizer (usa --help tras el
+                        subcomando)
+    pretrain            Ejecuta módulo pretrain (usa --help tras el
+                        subcomando)
+    sft                 Ejecuta módulo sft (usa --help tras el subcomando)
+    dpo                 Ejecuta módulo dpo (usa --help tras el subcomando)
+    grpo                Ejecuta módulo grpo (usa --help tras el subcomando)
+    reason              Ejecuta módulo reason (usa --help tras el subcomando)
+    merge               Ejecuta módulo merge (usa --help tras el subcomando)
+    export-gguf         Ejecuta módulo export-gguf (usa --help tras el
+                        subcomando)
+    eval                Ejecuta módulo eval (usa --help tras el subcomando)
+    watch               Ejecuta módulo watch (usa --help tras el subcomando)
+    chat                Ejecuta módulo chat (usa --help tras el subcomando)
+    ui                  Ejecuta módulo ui (usa --help tras el subcomando)
+
+options:
+  -h, --help            show this help message and exit
+```
+
+## `millm_studio info --help`
+
+```text
+usage: millm_studio info [-h]
+
+options:
+  -h, --help  show this help message and exit
+```
+
+## `millm_studio check --help`
+
+```text
+usage: millm_studio check [-h]
+
+options:
+  -h, --help  show this help message and exit
+```
+
+## `millm_studio colab-status --help`
+
+```text
+usage: millm_studio colab-status [-h] [--session SESSION]
+
+options:
+  -h, --help         show this help message and exit
+  --session SESSION
+```
+
+## `millm_studio colab-stop --help`
+
+```text
+usage: millm_studio colab-stop [-h] [--session SESSION]
+
+options:
+  -h, --help         show this help message and exit
+  --session SESSION
+```
+
+## `millm_studio data --help`
+
+```text
+usage: __main__.py [-h] [--work_dir WORK_DIR] [--wiki_mb WIKI_MB]
+                   [--vocab_size VOCAB_SIZE] [--custom_jsonl CUSTOM_JSONL]
+                   [--profile {v1,v2}]
+
+Construye datasets y tokenizador BPE para MiLLM-Studio.
+
+options:
+  -h, --help            show this help message and exit
+  --work_dir WORK_DIR
+  --wiki_mb WIKI_MB
+  --vocab_size VOCAB_SIZE
+  --custom_jsonl CUSTOM_JSONL
+  --profile {v1,v2}     Perfil de fuentes (v1 clásico o v2 con FineWeb-2
+                        spa_Latn, UltraChat/SmolTalk ES, OASST1/2 y chat
+                        casual).
+```
+
+## `millm_studio tokenizer --help`
+
+```text
+usage: __main__.py [-h] --inputs INPUTS [INPUTS ...] --output OUTPUT
+                   [--vocab_size VOCAB_SIZE] [--min_frequency MIN_FREQUENCY]
+
+Entrena tokenizador Byte-Level BPE propio.
+
+options:
+  -h, --help            show this help message and exit
+  --inputs INPUTS [INPUTS ...]
+                        Archivos UTF-8 de entrenamiento
+  --output OUTPUT       Ruta de salida tokenizer.json
+  --vocab_size VOCAB_SIZE
+  --min_frequency MIN_FREQUENCY
+```
+
+## `millm_studio pretrain --help`
+
+```text
+usage: __main__.py [-h] [--work_dir WORK_DIR] [--optimizer {muon,adamw}]
+                   [--use_qk_norm {0,1}] [--z_loss Z_LOSS]
+                   [--vocab_size VOCAB_SIZE] [--hidden_size HIDDEN_SIZE]
+                   [--num_layers NUM_LAYERS] [--num_heads NUM_HEADS]
+                   [--num_kv_heads NUM_KV_HEADS]
+                   [--intermediate_size INTERMEDIATE_SIZE]
+                   [--rope_theta ROPE_THETA] [--grad_checkpoint]
+                   [--target_steps TARGET_STEPS] [--total_steps TOTAL_STEPS]
+                   [--batch_size BATCH_SIZE] [--grad_accum GRAD_ACCUM]
+                   [--seq_len SEQ_LEN] [--lr LR] [--muon_lr MUON_LR]
+                   [--min_lr MIN_LR] [--warmup_steps WARMUP_STEPS]
+                   [--save_every SAVE_EVERY] [--log_every LOG_EVERY]
+                   [--init_from INIT_FROM] [--dtype {auto,fp16,bf16}]
+                   [--compile] [--rope_scaling_factor ROPE_SCALING_FACTOR]
+                   [--chunk_mb CHUNK_MB]
+
+Pre-entrenamiento MiLLM desde cero.
+
+options:
+  -h, --help            show this help message and exit
+  --work_dir WORK_DIR
+  --optimizer {muon,adamw}
+  --use_qk_norm {0,1}
+  --z_loss Z_LOSS
+  --vocab_size VOCAB_SIZE
+  --hidden_size HIDDEN_SIZE
+  --num_layers NUM_LAYERS
+  --num_heads NUM_HEADS
+                        Cabezas de atención Query (default 10 para 53.5M; 12
+                        para 120M).
+  --num_kv_heads NUM_KV_HEADS
+                        Cabezas Key/Value para GQA (default 2; 4 para 120M).
+  --intermediate_size INTERMEDIATE_SIZE
+                        Dimensión oculta SwiGLU MLP (default 1728 para 53.5M;
+                        2304 para 120M).
+  --rope_theta ROPE_THETA
+                        Base de frecuencias RoPE (10000.0 para 512; 100000.0
+                        para 1024-2048).
+  --grad_checkpoint     Activa gradient checkpointing por bloque para ahorrar
+                        VRAM en 120M o contextos largos.
+  --target_steps TARGET_STEPS
+  --total_steps TOTAL_STEPS
+  --batch_size BATCH_SIZE
+  --grad_accum GRAD_ACCUM
+  --seq_len SEQ_LEN
+  --lr LR
+  --muon_lr MUON_LR
+  --min_lr MIN_LR
+  --warmup_steps WARMUP_STEPS
+  --save_every SAVE_EVERY
+  --log_every LOG_EVERY
+  --init_from INIT_FROM
+                        Checkpoint .pt opcional para inicializar pesos (sin
+                        reanudar optimizer/step).
+  --dtype {auto,fp16,bf16}
+                        Precisión AMP en CUDA (auto elige bf16 si hay soporte
+                        y desactiva GradScaler).
+  --compile             Compila el modelo con torch.compile si está
+                        disponible.
+  --rope_scaling_factor ROPE_SCALING_FACTOR
+                        Factor de escalado lineal de RoPE para contexto largo
+                        (>= 1.0).
+  --chunk_mb CHUNK_MB   Tamaño máximo en MB de cada .partN al exportar (0 =
+                        solo .pt, sin partes).
+```
+
+## `millm_studio sft --help`
+
+```text
+usage: __main__.py [-h] [--work_dir WORK_DIR] [--optimizer {muon,adamw}]
+                   [--epochs EPOCHS] [--batch_size BATCH_SIZE]
+                   [--grad_accum GRAD_ACCUM] [--lr LR] [--muon_lr MUON_LR]
+                   [--max_samples MAX_SAMPLES] [--target_steps TARGET_STEPS]
+                   [--log_every LOG_EVERY] [--save_every SAVE_EVERY]
+                   [--lora_rank LORA_RANK] [--lora_alpha LORA_ALPHA]
+                   [--dtype {auto,fp16,bf16}] [--compile] [--grad_checkpoint]
+                   [--chunk_mb CHUNK_MB]
+
+Ajuste fino supervisado (SFT) para MiLLM.
+
+options:
+  -h, --help            show this help message and exit
+  --work_dir WORK_DIR
+  --optimizer {muon,adamw}
+  --epochs EPOCHS
+  --batch_size BATCH_SIZE
+  --grad_accum GRAD_ACCUM
+  --lr LR
+  --muon_lr MUON_LR
+  --max_samples MAX_SAMPLES
+  --target_steps TARGET_STEPS
+  --log_every LOG_EVERY
+  --save_every SAVE_EVERY
+                        Guardar checkpoint reanudable cada N pasos (0 = solo
+                        al final).
+  --lora_rank LORA_RANK
+                        Rango LoRA (0 = desactivado; >0 entrena solo
+                        adaptadores y fusiona al exportar).
+  --lora_alpha LORA_ALPHA
+                        Escala alpha de LoRA.
+  --dtype {auto,fp16,bf16}
+                        Precisión AMP en CUDA (auto elige bf16 si hay soporte
+                        y desactiva GradScaler).
+  --compile             Compila el modelo con torch.compile si está
+                        disponible.
+  --grad_checkpoint     Activa gradient checkpointing en SFT para ahorrar
+                        VRAM.
+  --chunk_mb CHUNK_MB   Tamaño máximo en MB de cada .partN al exportar (0 =
+                        solo .pt, sin partes).
+```
+
+## `millm_studio dpo --help`
+
+```text
+usage: __main__.py [-h] [--work_dir WORK_DIR] [--base_ckpt BASE_CKPT]
+                   [--data DATA] [--steps STEPS] [--lr LR] [--beta BETA]
+                   [--batch_size BATCH_SIZE] [--grad_accum GRAD_ACCUM]
+                   [--chunk_mb CHUNK_MB] [--dtype {auto,fp16,bf16}]
+                   [--out_name OUT_NAME]
+
+Alineación DPO (Direct Preference Optimization) para MiLLM.
+
+options:
+  -h, --help            show this help message and exit
+  --work_dir WORK_DIR
+  --base_ckpt BASE_CKPT
+                        Checkpoint base .pt (default:
+                        <work_dir>/out/millm_sft_fp16.pt).
+  --data DATA           JSONL opcional con pares {prompt, chosen, rejected}.
+  --steps STEPS
+  --lr LR
+  --beta BETA
+  --batch_size BATCH_SIZE
+  --grad_accum GRAD_ACCUM
+  --chunk_mb CHUNK_MB   Tamaño máximo en MB de cada .partN al exportar (0 =
+                        solo .pt, sin partes).
+  --dtype {auto,fp16,bf16}
+                        Precisión AMP en CUDA (auto elige bf16 si hay soporte
+                        y desactiva GradScaler).
+  --out_name OUT_NAME   Nombre de salida dentro de out/.
+```
+
+## `millm_studio grpo --help`
+
+```text
+usage: __main__.py [-h] [--work_dir WORK_DIR] [--steps STEPS]
+                   [--group_size GROUP_SIZE] [--lr LR] [--kl_beta KL_BETA]
+                   [--verifier_timeout VERIFIER_TIMEOUT] [--chunk_mb CHUNK_MB]
+
+Auto-práctica GRPO con verificador Python real.
+
+options:
+  -h, --help            show this help message and exit
+  --work_dir WORK_DIR
+  --steps STEPS
+  --group_size GROUP_SIZE
+  --lr LR
+  --kl_beta KL_BETA
+  --verifier_timeout VERIFIER_TIMEOUT
+                        Timeout en segundos por ejecución del verificador de
+                        tests (default 10.0).
+  --chunk_mb CHUNK_MB   Tamaño máximo en MB de cada .partN al exportar (0 = no
+                        generar partes).
+```
+
+## `millm_studio reason --help`
+
+```text
+usage: __main__.py [-h] [--work_dir WORK_DIR] [--base_ckpt BASE_CKPT]
+                   [--out_name OUT_NAME] [--steps STEPS]
+                   [--batch_size BATCH_SIZE] [--grad_accum GRAD_ACCUM]
+                   [--lr LR] [--think_weight THINK_WEIGHT]
+                   [--chunk_mb CHUNK_MB]
+
+Entrenamiento estilo R1 (<think>...</think>) para MiLLM-ES.
+
+options:
+  -h, --help            show this help message and exit
+  --work_dir WORK_DIR
+  --base_ckpt BASE_CKPT
+  --out_name OUT_NAME
+  --steps STEPS
+  --batch_size BATCH_SIZE
+  --grad_accum GRAD_ACCUM
+  --lr LR
+  --think_weight THINK_WEIGHT
+  --chunk_mb CHUNK_MB   Tamaño máximo en MB de cada .partN al exportar (0 =
+                        solo .pt, sin partes).
+```
+
+## `millm_studio merge --help`
+
+```text
+usage: __main__.py [-h]
+                   [--method {linear,slerp,task_arithmetic,ties,dare_ties}]
+                   --ckpts CKPTS [CKPTS ...] --out OUT [--base BASE]
+                   [--weights WEIGHTS [WEIGHTS ...]]
+                   [--scales SCALES [SCALES ...]] [--t T] [--density DENSITY]
+                   [--drop_rate DROP_RATE] [--seed SEED] [--chunk_mb CHUNK_MB]
+
+Fusión de modelos MiLLM (Linear Soup, SLERP, Task Arithmetic, TIES, DARE-
+TIES).
+
+options:
+  -h, --help            show this help message and exit
+  --method {linear,slerp,task_arithmetic,ties,dare_ties}
+                        Método de fusión de pesos.
+  --ckpts CKPTS [CKPTS ...]
+                        Checkpoints a fusionar (o especialistas en
+                        task_arithmetic/ties/dare_ties).
+  --out OUT             Ruta de salida para el checkpoint fusionado (.pt).
+  --base BASE           Checkpoint base (requerido para task_arithmetic, ties
+                        y dare_ties).
+  --weights WEIGHTS [WEIGHTS ...]
+                        Pesos para linear merge (se normalizan a suma 1.0).
+  --scales SCALES [SCALES ...]
+                        Escalas para especialistas: en task_arithmetic escala
+                        la suma de task vectors; en ties/dare_ties pondera
+                        tanto el voto de signo como la media disjunta (>= 0).
+  --t T                 Factor de interpolación SLERP (0.0 = primer ckpt, 1.0
+                        = segundo ckpt).
+  --density DENSITY     Fracción top-k de magnitud a conservar en TIES/DARE-
+                        TIES (0 < density <= 1).
+  --drop_rate DROP_RATE
+                        Tasa de descarte Bernoulli en DARE-TIES antes de
+                        reescalar (0 <= drop_rate < 1).
+  --seed SEED           Semilla RNG para DARE-TIES.
+  --chunk_mb CHUNK_MB   Tamaño máximo en MB para los fragmentos .partN (0 =
+                        solo .pt, sin partes).
+```
+
+## `millm_studio export-gguf --help`
+
+```text
+usage: __main__.py [-h] --ckpt CKPT --tokenizer TOKENIZER --out OUT
+                   [--quant {f32,f16,q8_0}] [--name NAME]
+
+Exporta checkpoints .pt de MiLLM a formato binario GGUF v3 (puro
+Python/NumPy).
+
+options:
+  -h, --help            show this help message and exit
+  --ckpt CKPT           Ruta al checkpoint .pt de MiLLM.
+  --tokenizer TOKENIZER
+                        Ruta al archivo tokenizer.json.
+  --out OUT             Ruta de salida para el archivo .gguf.
+  --quant {f32,f16,q8_0}
+                        Formato de pesos en GGUF (default: q8_0).
+  --name NAME           Nombre opcional en metadata general.name.
+```
+
+## `millm_studio eval --help`
+
+```text
+usage: __main__.py [-h] [--mode {colab,local}] [--session SESSION]
+                   [--remote_dir REMOTE_DIR] [--model_dir MODEL_DIR]
+                   [--ckpts CKPTS [CKPTS ...]] [--out_md OUT_MD]
+                   [--temperature TEMPERATURE] [--top_p TOP_P]
+                   [--max_new_tokens MAX_NEW_TOKENS]
+                   [--repetition_penalty REPETITION_PENALTY] [--int8]
+                   [--prompts PROMPTS [PROMPTS ...]]
+
+Benchmark comparativo de checkpoints MiLLM-ES.
+
+options:
+  -h, --help            show this help message and exit
+  --mode {colab,local}
+  --session SESSION
+  --remote_dir REMOTE_DIR
+  --model_dir MODEL_DIR
+  --ckpts CKPTS [CKPTS ...]
+                        Checkpoints a evaluar (nombres en out/ o rutas
+                        completas).
+  --out_md OUT_MD, --out-md OUT_MD
+                        Archivo Markdown de salida.
+  --temperature TEMPERATURE
+  --top_p TOP_P
+  --max_new_tokens MAX_NEW_TOKENS
+  --repetition_penalty REPETITION_PENALTY
+  --int8                Cuantización dinámica int8 en CPU local.
+  --prompts PROMPTS [PROMPTS ...]
+                        Prompts personalizados opcionales.
+```
+
+## `millm_studio watch --help`
+
+```text
+usage: __main__.py [-h] [--log LOG] [--follow] [--interval INTERVAL]
+                   [--title TITLE]
+
+Monitor en vivo de entrenamiento MiLLM-ES.
+
+options:
+  -h, --help           show this help message and exit
+  --log LOG            Ruta al archivo de log de entrenamiento.
+  --follow             Permanece escuchando nuevas líneas.
+  --interval INTERVAL  Intervalo de refresco en segundos.
+  --title TITLE        Título del panel.
+```
+
+## `millm_studio chat --help`
+
+```text
+usage: __main__.py [-h] [--mode {auto,numpy,local,colab}] [--session SESSION]
+                   [--remote_dir REMOTE_DIR] [--model_dir MODEL_DIR]
+                   [--ckpt CKPT] [--int8] [--temperature TEMPERATURE]
+                   [--top_p TOP_P] [--max_new_tokens MAX_NEW_TOKENS]
+                   [--no-think] [--force-think] [--debug]
+
+Chat interactivo por terminal con MiLLM-ES.
+
+options:
+  -h, --help            show this help message and exit
+  --mode {auto,numpy,local,colab}
+  --session SESSION
+  --remote_dir REMOTE_DIR
+  --model_dir MODEL_DIR
+  --ckpt CKPT
+  --int8                Cuantización dinámica int8 en CPU local
+  --temperature TEMPERATURE
+  --top_p TOP_P
+  --max_new_tokens MAX_NEW_TOKENS
+  --no-think            Oculta el bloque <think> al mostrar respuestas
+  --force-think         Fuerza el prefijo <think> al inicio de la respuesta
+  --debug               Activa el inspector de probabilidades token por token
+```
+
+## `millm_studio ui --help`
+
+```text
+usage: __main__.py [-h] [--host HOST] [--port PORT] [--model_dir MODEL_DIR]
+                   [--ckpt CKPT] [--int8] [--no-browser]
+
+Interfaz web local offline para MiLLM-Studio (estilo nanochat).
+
+options:
+  -h, --help            show this help message and exit
+  --host HOST
+  --port PORT
+  --model_dir MODEL_DIR
+  --ckpt CKPT
+  --int8
+  --no-browser
+```

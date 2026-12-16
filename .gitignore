@@ -1,0 +1,37 @@
+# Checkpoints, pesos binarios y artefactos pesados (NO subir modelos al repo)
+*.pt
+*.pth
+*.bin
+*.gguf
+*.safetensors
+*.part*
+
+# Carpetas locales de entrenamiento, salidas y ramas
+checkpoints/
+out/
+data/
+modelos_locales/
+v2_branches/
+reportes/
+tokenizer.json
+
+# Python / entornos virtuales / caché
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Logs, temporales y sistema
+*.log
+*.tmp
+.env
+.DS_Store
+Thumbs.db
