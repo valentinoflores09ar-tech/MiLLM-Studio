@@ -604,10 +604,14 @@ class TestCLISubcommandsAndPackaging(unittest.TestCase):
         gitignore_path = os.path.join(REPO_ROOT, ".gitignore")
         pyproject_path = os.path.join(REPO_ROOT, "pyproject.toml")
         ci_path = os.path.join(REPO_ROOT, ".github", "workflows", "ci.yml")
-        roadmap_path = os.path.join(REPO_ROOT, "ROADMAP.md")
+        readme_path = os.path.join(REPO_ROOT, "README.md")
 
-        for p in (gitignore_path, pyproject_path, ci_path, roadmap_path):
+        for p in (gitignore_path, pyproject_path, ci_path, readme_path):
             self.assertTrue(os.path.isfile(p), f"Falta archivo esperado: {p}")
+
+        with open(readme_path, "r", encoding="utf-8") as fh:
+            readme = fh.read()
+        self.assertIn("## Roadmap", readme)
 
         with open(gitignore_path, "r", encoding="utf-8") as fh:
             gi = fh.read()

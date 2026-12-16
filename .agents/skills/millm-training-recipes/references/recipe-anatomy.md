@@ -3,8 +3,9 @@
 ## Dónde y cómo se nombra
 
 - Carpeta: `training_scripts/`. Nombre `NN_slug_en_snake_case.py` con `NN` de dos
-  dígitos; la próxima receta usa el siguiente número libre (hoy `01`–`20` ocupados).
-- No renumerar ni pisar recetas existentes. `_common.py` y `README.md` son auxiliares.
+  dígitos; la próxima receta usa el siguiente número libre (hoy `01`–`23` ocupados).
+- No renumerar ni pisar recetas existentes. `_common.py` es auxiliar; la tabla de
+  recetas vive en el `README.md` de la raíz.
 - Cada receta se ejecuta sola: `python training_scripts\NN_slug.py [opciones]` desde
   cualquier cwd (resuelve la raíz por `MILLM_REPO`, ubicación del script o cwd) y
   desde Colab (`/content/training_scripts/...`).
@@ -20,7 +21,7 @@ El docstring de módulo debe traer, en este orden:
 5. `Orden recomendado:` `Paso N de M`, antes y después.
 6. `Uso:` ejemplo ejecutable con `--dry_run`.
 
-Esto no es decorativo: `training_scripts/README.md` y quien orquesta recetas leen
+Esto no es decorativo: la tabla de recetas del `README.md` y quien orquesta recetas leen
 estas secciones para decidir orden y prerrequisitos.
 
 ## Plantilla y esqueleto

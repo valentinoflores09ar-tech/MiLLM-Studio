@@ -9,11 +9,11 @@ código, el `--help` real y la documentación local.
 | Pregunta | Dónde mirar |
 |---|---|
 | ¿Existe el subcomando / flag / valor? | `python -B -m millm_studio <sub> --help` y `millm_studio/*.py` |
-| ¿Qué produce y dónde? | `references/cli-contract.md`, `training_scripts/README.md`, código del trainer |
+| ¿Qué produce y dónde? | `references/cli-contract.md`, sección "Recetas de entrenamiento" de `README.md`, código del trainer |
 | ¿Cómo se llama un work_dir o artefacto? | `training_scripts/_common.py` (`ARTIFACTS`, `LOCAL_NAMES`) |
 | ¿Qué cubre la suite? | `tests/` (`grep` por el módulo o comando tocado) |
-| ¿Qué datos hay y con qué licencia? | `DATASETS_LICENSES.md` |
-| ¿Cómo se usa en Colab / PC? | `README_COLAB.md`, `README.md`, `training_scripts/README.md` |
+| ¿Qué datos hay y con qué licencia? | sección "Datasets y licencias" de `README.md` |
+| ¿Cómo se usa en Colab / PC? | secciones "Entrenar en Google Colab" y "Uso rápido" de `README.md` |
 
 Si el `--help` y la documentación se contradicen, manda el `--help`/código: hay que
 corregir la documentación en el mismo cambio.

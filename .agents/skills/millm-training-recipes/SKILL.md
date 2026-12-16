@@ -28,10 +28,10 @@ PowerShell 5.1 no uses `&&`: usá líneas separadas o `;`.
 - Correr `python -B -m millm_studio check` y
   `python -B -m millm_studio <subcomando> --help` para cada subcomando que vaya a
   usar la receta.
-- Leer `training_scripts/_common.py`, la receta existente más parecida (01–20) y
-  `training_scripts/README.md`.
-- Revisar `README.md`, `README_COLAB.md` y `DATASETS_LICENSES.md` si el cambio toca
-  datos, Colab o el flujo de uso.
+- Leer `training_scripts/_common.py`, la receta existente más parecida (01–23) y la
+  sección "Recetas de entrenamiento" de `README.md`.
+- Revisar las secciones de Colab, datasets y flujo de uso de `README.md` si el cambio
+  toca datos, Colab o la forma de usar el proyecto.
 - Si hay tests (`tests/`), ubicar los que cubren la CLI o el módulo tocado.
 
 ### 2. Investigar solo lo que falta (y documentarlo)
@@ -40,8 +40,8 @@ Seguir `references/research-playbook.md` cuando haga falta buscar afuera del rep
 técnicas, papers, datasets candidatos, APIs de librerías, comandos de Colab. El
 resultado mínimo es una tabla de 3–7 filas
 `Pregunta | Hallazgo | Fuente (URL + fecha) | Cómo aplica acá`, o la frase "sin
-evidencia encontrada". Todo dataset nuevo exige licencia verificada y entrada en
-`DATASETS_LICENSES.md`; sin licencia no se usa.
+evidencia encontrada". Todo dataset nuevo exige licencia verificada y entrada en la
+sección "Datasets y licencias" de `README.md`; sin licencia no se usa.
 
 ### 3. Diseñar la receta antes de codear
 
@@ -84,9 +84,10 @@ python -B .agents\skills\millm-training-recipes\scripts\dump_cli_contract.py --r
 
 ### 6. Cerrar y entregar
 
-- Actualizar `training_scripts/README.md` (tabla, orden recomendado, mapa de fusión)
-  y `README.md`/`README_COLAB.md` si cambió el flujo visible.
-- Si sumaste datos: `DATASETS_LICENSES.md` con licencia, fuente y fecha.
+- Actualizar `README.md` (tabla de recetas, orden recomendado, mapa de fusión y flujo
+  visible) si cambió algo de eso.
+- Si sumaste datos: la sección "Datasets y licencias" de `README.md` con licencia,
+  fuente y fecha.
 - Si editaste esta skill, sincronizarla con
   `python -B .agents\skills\millm-training-recipes\scripts\sync_skill.py --repo .`
   (`--check` detecta diferencias).

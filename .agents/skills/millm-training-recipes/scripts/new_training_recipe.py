@@ -140,7 +140,7 @@ def main(argv=None):
         return 1
     print("")
     print("OK: sintaxis valida y --dry_run exit 0. Siguiente paso: editar docstring, comandos,")
-    print("defaults y luego correr validate_training_scripts.py y actualizar training_scripts/README.md.")
+    print("defaults y luego correr validate_training_scripts.py y actualizar la tabla de recetas del README.md.")
     return 0
 
 
