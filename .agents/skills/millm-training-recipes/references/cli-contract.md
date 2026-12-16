@@ -27,7 +27,7 @@ modulo correspondiente en `millm_studio/` y `references/fusion-y-eval.md`.
 | `sft` | `--work_dir` `--optimizer` `--epochs` `--batch_size` `--grad_accum` `--lr` `--muon_lr` `--max_samples` `--target_steps` `--log_every` `--save_every` `--lora_rank` `--lora_alpha` `--dtype` `--compile` `--grad_checkpoint` `--chunk_mb` |
 | `dpo` | `--work_dir` `--base_ckpt` `--data` `--steps` `--lr` `--beta` `--batch_size` `--grad_accum` `--chunk_mb` `--dtype` `--out_name` |
 | `grpo` | `--work_dir` `--steps` `--group_size` `--lr` `--kl_beta` `--verifier_timeout` `--chunk_mb` |
-| `reason` | `--work_dir` `--base_ckpt` `--out_name` `--steps` `--batch_size` `--grad_accum` `--lr` `--think_weight` `--chunk_mb` |
+| `reason` | `--work_dir` `--base_ckpt` `--out_name` `--data` `--steps` `--batch_size` `--grad_accum` `--lr` `--think_weight` `--dtype` `--grad_checkpoint` `--compile` `--chunk_mb` |
 | `merge` | `--method` `--ckpts` `--out` `--base` `--weights` `--scales` `--t` `--density` `--drop_rate` `--seed` `--chunk_mb` |
 | `export-gguf` | `--ckpt` `--tokenizer` `--out` `--quant` `--name` |
 | `eval` | `--mode` `--session` `--remote_dir` `--model_dir` `--ckpts` `--out_md` `--temperature` `--top_p` `--max_new_tokens` `--repetition_penalty` `--int8` `--prompts` `--out-md` |
@@ -327,9 +327,10 @@ options:
 
 ```text
 usage: __main__.py [-h] [--work_dir WORK_DIR] [--base_ckpt BASE_CKPT]
-                   [--out_name OUT_NAME] [--steps STEPS]
+                   [--out_name OUT_NAME] [--data DATA] [--steps STEPS]
                    [--batch_size BATCH_SIZE] [--grad_accum GRAD_ACCUM]
                    [--lr LR] [--think_weight THINK_WEIGHT]
+                   [--dtype {auto,fp16,bf16}] [--grad_checkpoint] [--compile]
                    [--chunk_mb CHUNK_MB]
 
 Entrenamiento estilo R1 (<think>...</think>) para MiLLM-ES.
@@ -339,11 +340,20 @@ options:
   --work_dir WORK_DIR
   --base_ckpt BASE_CKPT
   --out_name OUT_NAME
+  --data DATA           JSONL opcional con trazas <think> (single-turn o
+                        messages multi-turno). Si se omite, genera
+                        sft_reasoning.jsonl por defecto.
   --steps STEPS
   --batch_size BATCH_SIZE
   --grad_accum GRAD_ACCUM
   --lr LR
   --think_weight THINK_WEIGHT
+  --dtype {auto,fp16,bf16}
+                        Precisión AMP en CUDA.
+  --grad_checkpoint     Activa gradient checkpointing para ahorrar VRAM en
+                        120M-150M.
+  --compile             Compila el modelo con torch.compile si está
+                        disponible.
   --chunk_mb CHUNK_MB   Tamaño máximo en MB de cada .partN al exportar (0 =
                         solo .pt, sin partes).
 ```

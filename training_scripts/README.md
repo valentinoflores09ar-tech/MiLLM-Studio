@@ -1,6 +1,6 @@
-# training_scripts — Recetas de entrenamiento MiLLM-ES 53M / 120M (Colab)
+# training_scripts — Recetas de entrenamiento MiLLM-ES 53M / 120M / 150M (Colab)
 
-Carpeta con **21 scripts numerados** (`01_…` a `21_…`), un helper `_common.py` y este índice.
+Carpeta con **23 scripts numerados** (`01_…` a `23_…`), un helper `_common.py` y este índice.
 Cada script es autónomo, usa **solo stdlib** (excepto `01`, que consulta `torch`/`tokenizers`/`datasets` si están instalados) y ejecuta la CLI real:
 
 ```bash
@@ -19,7 +19,7 @@ mediante `subprocess.run([sys.executable, "-m", "millm_studio", ...], check=True
 - **`--fresh`** (en `05`, `07`, `08`, `09`): borra el checkpoint de reanudación (`checkpoints/pretrain_resume.pt` o `sft_resume.pt`) antes de entrenar. `grpo` y `reason` no tienen resume.
 - **UTF-8**: salida forzada a UTF-8, sin emojis, mensajes en español.
 
-## Tabla de los 21 scripts
+## Tabla de los 23 scripts
 
 | N° | Archivo | Qué hace / entrena | Entrada / base | Salida | T4 aprox | Cuándo usarlo |
 |----|---------|--------------------|----------------|--------|----------|---------------|
@@ -44,8 +44,10 @@ mediante `subprocess.run([sys.executable, "-m", "millm_studio", ...], check=True
 | 19 | `19_merge_slerp.py` | Fusión SLERP de 2 ramas (default chat + code1, `t=0.45`). **Local/PC con NumPy**. | `.pt` locales en `--work_dir` | `<work_dir>/millm_slerp_chat_code_fp16.pt` (+ `.partN`) | 10–30 s | Alternativa/complemento a 18 y 20 |
 | 20 | `20_merge_task_arithmetic.py` | Fusión task arithmetic: `base + Σ scales[i]·(rama_i − base)` (default base=base, ramas chat/code1/code2/reason, escalas 0.50/0.40/0.40/0.25). **Local/PC con NumPy**. | `.pt` locales en `--work_dir` | `<work_dir>/millm_final_ta_fp16.pt` (+ `.partN`) | 10–30 s | Última receta; comparar con 18 y 19 |
 | 21 | `21_pretrain_120m_es.py` | Pretrain **MiLLM-ES 120M** (`122.7M` params: `hidden=768`, `16` capas, `12/4` GQA, `ffn=2304`, `seq=1024`, `rope_theta=100000`, `bf16` + `--grad_checkpoint`). | `data/pretrain_tokens.bin` + `tokenizer.json` en `/content/mi_llm_120m` | `out/millm_pretrain_fp16.pt` + `checkpoints/pretrain_resume.pt` | 45–70 min (A100) / 2.5–3.5 h (L4) | Nuevo ciclo nocturno 120M |
+| 22 | `22_datos_razonamiento_es.py` | Genera `sft_razonamiento_es_multiturno.jsonl`: matemática verbal y lógica verificadas con `<think>...</think>`, `TRAIN_TASKS` Python sin fuga y diálogos multi-turno en español (`--creator_name`, `--hf_mix` opcional). | Ninguna (`datasets` opcional solo con `--hf_mix`) | `<work_dir>/data/sft_razonamiento_es_multiturno.jsonl` | < 1 min (`2–4 min` con `--hf_mix`) | Antes de `millm_studio reason --data ...` o vía receta 23 |
+| 23 | `23_pipeline_razonamiento_es_150m.py` | Pipeline completo con tope estricto **<= 150M** (`148.7M` params por defecto: `hidden=896`, `16` capas, `14/2` GQA, `ffn=2432`, `seq=1024`, `bf16` + `--grad_checkpoint`): `data → pretrain → sft → reason → export-gguf`. | `22_datos_razonamiento_es.py` + repo `millm_studio` | `millm_es_150m_reason_fp16.pt` + `.gguf` (`q8_0`) | 1.5–2 h (A100) / 4–5 h (L4) por tramo | Corrida integral español + razonamiento <= 150M |
 
-## Orden recomendado 1 → 21
+## Orden recomendado 1 → 23
 
 1. **Preparación**: `01` → `02` → `03` → `17` (smoke test opcional pero recomendado antes de entrenar en serio).
 2. **Base**: `05` (2.500 pasos) → `06` (opcional, hasta 5.000 de 7.500). Descargá el export de 2.500 antes de `06` si lo querés conservar: `06` reescribe `out/millm_pretrain_fp16.pt`.
@@ -164,4 +166,4 @@ python -m millm_studio eval --mode local --model_dir C:\ruta\con\tokenizer --ckp
 - **`grpo`** no tiene resume; parte siempre de `<work_dir>/out/millm_sft_fp16.pt` y exporta `<work_dir>/out/millm_grpo_fp16.pt`.
 - **Staging seguro**: `_common.prepare_specialist_work_dir` nunca escribe a través de symlinks (los JSONL se escriben con `tmp + os.replace`) ni pisa archivos existentes; si `os.symlink` falla (Windows sin privilegios) copia.
 - **Evaluar/entrenar**: si te falta el paquete `millm_studio`, los scripts reales abortan con mensaje; en `--dry_run` solo avisan. Definí `MILLM_REPO=/ruta/al/repo` si `training_scripts/` no está dentro del repo.
-- **Verificación local** (Windows, PowerShell): `python -B -m py_compile` sobre todos los `.py` de `training_scripts/` y `python -B training_scripts\NN_....py --dry_run` sobre los 21 scripts; ambos deben terminar con código 0.
+- **Verificación local** (Windows, PowerShell): `python -B -m py_compile` sobre todos los `.py` de `training_scripts/` y `python -B training_scripts\NN_....py --dry_run` sobre los 23 scripts; ambos deben terminar con código 0.
