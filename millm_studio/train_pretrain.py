@@ -70,6 +70,7 @@ def export_fp16_with_chunks(model, cfg, out_pt: str, step: int, chunk_mb: int = 
 def run_pretrain(args):
     import numpy as np
     import torch
+    from .metrics import append_metric_jsonl, evaluate_val_torch, load_val_meta
     from .model import MiLLM, MiLLMConfig
     from .muon import HybridMuonAdamW
 
@@ -79,6 +80,12 @@ def run_pretrain(args):
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     bin_path = os.path.join(args.work_dir, "data", "pretrain_tokens.bin")
+    val_bin_path = os.path.join(args.work_dir, "data", "val_tokens.bin")
+    val_meta_path = os.path.join(args.work_dir, "data", "val_meta.json")
+    tok_path = os.path.join(args.work_dir, "tokenizer.json")
+    metrics_path = os.fspath(
+        getattr(args, "metrics_out", None) or os.path.join(args.work_dir, "out", "metrics.jsonl")
+    )
     ckpt_dir = os.path.join(args.work_dir, "checkpoints")
     out_pt = os.path.join(args.work_dir, "out", "millm_pretrain_fp16.pt")
     ckpt_path = os.path.join(ckpt_dir, "pretrain_resume.pt")
@@ -86,6 +93,25 @@ def run_pretrain(args):
 
     tokens = np.memmap(bin_path, dtype=np.uint16, mode="r")
     num_blocks = len(tokens) // args.seq_len
+
+    eval_every = int(getattr(args, "eval_every", 500))
+    eval_blocks = max(1, int(getattr(args, "eval_blocks", 32)))
+    val_tokens = None
+    val_bpt = None
+    val_tok = None
+    if eval_every > 0 and os.path.isfile(val_bin_path):
+        mm_val = np.memmap(val_bin_path, dtype=np.uint16, mode="r")
+        if len(mm_val) >= 2:
+            val_tokens = mm_val
+            if os.path.isfile(val_meta_path):
+                val_bpt = load_val_meta(val_meta_path).get("bytes_per_token")
+            if os.path.isfile(tok_path):
+                try:
+                    from tokenizers import Tokenizer
+
+                    val_tok = Tokenizer.from_file(tok_path)
+                except Exception:
+                    val_tok = None
     cfg = MiLLMConfig(
         vocab_size=args.vocab_size,
         hidden_size=args.hidden_size,
@@ -198,16 +224,65 @@ def run_pretrain(args):
         if global_step % args.log_every == 0 or global_step == args.target_steps:
             now = time.time()
             n_int = args.log_every if global_step % args.log_every == 0 else (global_step % args.log_every)
+            mean_train_loss = acc_loss / max(1, n_int)
             tok_s = (n_int * tok_per_step) / max(1e-6, now - t_log)
             eta = ((now - t0) / max(1, global_step - start_step)) * (args.target_steps - global_step) / 60.0
             print(
                 f"Step [{global_step}/{args.target_steps}] (total {args.total_steps}) | "
-                f"loss: {acc_loss / max(1, n_int):.4f} | scale: {scale:.3f} | "
+                f"loss: {mean_train_loss:.4f} | scale: {scale:.3f} | "
                 f"tok/s: {tok_s:.0f} | ETA: {eta:.1f}min",
                 flush=True,
             )
+            append_metric_jsonl(
+                metrics_path,
+                {
+                    "event": "train",
+                    "step": global_step,
+                    "target_steps": args.target_steps,
+                    "total_steps": args.total_steps,
+                    "loss": round(mean_train_loss, 6),
+                    "scale": round(float(scale), 6),
+                    "tok_s": round(float(tok_s), 2),
+                    "optimizer": args.optimizer,
+                    "vocab_size": args.vocab_size,
+                },
+            )
             acc_loss = 0.0
             t_log = now
+
+        if (
+            eval_every > 0
+            and val_tokens is not None
+            and (global_step % eval_every == 0 or global_step == args.target_steps)
+        ):
+            val_res = evaluate_val_torch(
+                raw_model,
+                val_tokens,
+                args.seq_len,
+                device,
+                amp_dtype,
+                max_blocks=eval_blocks,
+                tok=val_tok,
+                bytes_per_token=val_bpt,
+            )
+            print(
+                f"Val [{global_step}/{args.target_steps}] | val_loss: {val_res['val_loss']:.4f} | "
+                f"val_ppl: {val_res['val_ppl']:.2f} | val_bpb: {val_res['val_bpb']:.4f} | "
+                f"tokens: {val_res['eval_tokens']:,}",
+                flush=True,
+            )
+            append_metric_jsonl(
+                metrics_path,
+                {
+                    "event": "val",
+                    "step": global_step,
+                    "target_steps": args.target_steps,
+                    "total_steps": args.total_steps,
+                    "optimizer": args.optimizer,
+                    "vocab_size": args.vocab_size,
+                    **val_res,
+                },
+            )
 
         if global_step % args.save_every == 0 or global_step == args.target_steps:
             tmp = ckpt_path + ".tmp"
@@ -277,6 +352,23 @@ def main(argv=None):
     parser.add_argument("--warmup_steps", type=int, default=200)
     parser.add_argument("--save_every", type=int, default=500)
     parser.add_argument("--log_every", type=int, default=100)
+    parser.add_argument(
+        "--eval_every",
+        type=int,
+        default=500,
+        help="Cada cuántos pasos evaluar val_loss/val_ppl/val_bpb sobre data/val_tokens.bin (0 = desactivar).",
+    )
+    parser.add_argument(
+        "--eval_blocks",
+        type=int,
+        default=32,
+        help="Cantidad máxima de bloques held-out por evaluación (default 32).",
+    )
+    parser.add_argument(
+        "--metrics_out",
+        default=None,
+        help="Archivo JSONL para métricas de entrenamiento/validación (default: <work_dir>/out/metrics.jsonl).",
+    )
     parser.add_argument(
         "--init_from",
         default=None,

@@ -20,7 +20,7 @@ def _is_safe_ckpt_name(name: str) -> bool:
     return (
         isinstance(name, str)
         and bool(name)
-        and name.endswith(".pt")
+        and name.endswith((".pt", ".safetensors"))
         and os.path.basename(name) == name
         and "/" not in name
         and "\\" not in name
@@ -303,7 +303,11 @@ def _list_local_checkpoints(model_dir: str) -> List[str]:
         return []
     from .chat_cli import AUTO_CKPT_CANDIDATES
 
-    pts = [f for f in os.listdir(model_dir) if f.endswith(".pt") and os.path.isfile(os.path.join(model_dir, f))]
+    pts = [
+        f
+        for f in os.listdir(model_dir)
+        if f.endswith((".pt", ".safetensors")) and os.path.isfile(os.path.join(model_dir, f))
+    ]
     priority = {name: i for i, name in enumerate(AUTO_CKPT_CANDIDATES)}
     return sorted(pts, key=lambda n: (priority.get(n, 999), n))
 
@@ -376,7 +380,7 @@ class WebUIAppState:
             raise ValueError("El campo 'ckpt' debe ser texto.")
         ckpt = "auto" if raw_ckpt == "auto" else raw_ckpt
         if ckpt != "auto" and not _is_safe_ckpt_name(ckpt):
-            raise ValueError("Checkpoint no permitido: solo nombres .pt dentro de model_dir.")
+            raise ValueError("Checkpoint no permitido: solo nombres .pt o .safetensors dentro de model_dir.")
         resolved_ckpt = resolve_local_ckpt(self.model_dir, ckpt)
         if resolved_ckpt is not None:
             ckpt = os.path.basename(resolved_ckpt)

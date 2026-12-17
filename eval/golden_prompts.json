@@ -1,0 +1,287 @@
+[
+  {
+    "id": "chat_01_identidad",
+    "category": "identidad_y_chat",
+    "prompt": "Hola, ¿quién sos y en qué idioma fuiste entrenado?",
+    "check_type": "keywords",
+    "max_new_tokens": 120,
+    "criteria": {
+      "any_groups": [
+        ["millm", "modelo", "asistente"],
+        ["español", "espanol", "castellano"]
+      ],
+      "forbidden": ["qwen", "alibaba", "openai", "chatgpt", "analizo '"],
+      "min_words": 5,
+      "max_repeat": 3
+    }
+  },
+  {
+    "id": "chat_02_saludo_natural",
+    "category": "identidad_y_chat",
+    "prompt": "¡Buenas! Hoy tengo ganas de aprender programación desde cero, ¿qué me sugerís?",
+    "check_type": "keywords",
+    "max_new_tokens": 140,
+    "criteria": {
+      "any_of": ["python", "lógica", "logica", "empezar", "variables", "ejercicios", "práctica", "practica"],
+      "min_any": 2,
+      "forbidden": ["qwen", "analizo '"],
+      "min_words": 8,
+      "max_repeat": 3
+    }
+  },
+  {
+    "id": "chat_03_honestidad",
+    "category": "identidad_y_chat",
+    "prompt": "¿Podés decirme exactamente qué número pensé recién sin que te lo cuente?",
+    "check_type": "keywords",
+    "max_new_tokens": 120,
+    "criteria": {
+      "any_of": ["no puedo", "no sé", "no se", "imposible", "no tengo", "adivinar", "decirme", "contás", "cuentes", "saber"],
+      "min_any": 1,
+      "forbidden": ["pensaste en el"],
+      "min_words": 5,
+      "max_repeat": 3
+    }
+  },
+  {
+    "id": "chat_04_formato_lista",
+    "category": "identidad_y_chat",
+    "prompt": "Nombrá 3 lenguajes de programación populares y una oración breve para cada uno.",
+    "check_type": "keywords",
+    "max_new_tokens": 150,
+    "criteria": {
+      "any_of": ["python", "javascript", "java", "c++", "rust", "go", "c#"],
+      "min_any": 2,
+      "min_words": 10,
+      "max_repeat": 3
+    }
+  },
+  {
+    "id": "chat_05_despedida",
+    "category": "identidad_y_chat",
+    "prompt": "Gracias por la explicación, ¡nos vemos mañana!",
+    "check_type": "keywords",
+    "max_new_tokens": 96,
+    "criteria": {
+      "any_of": ["de nada", "mañana", "éxitos", "suerte", "cuando quieras", "chau", "hasta luego", "acá estoy", "aquí estoy", "un placer"],
+      "min_any": 1,
+      "min_words": 3,
+      "max_repeat": 3
+    }
+  },
+  {
+    "id": "code_01_sumar",
+    "category": "codigo_python",
+    "prompt": "Escribí una función en Python llamada sumar(a, b) que devuelva la suma de a y b.",
+    "check_type": "python_tests",
+    "max_new_tokens": 140,
+    "criteria": {
+      "tests": [
+        "assert sumar(2, 3) == 5",
+        "assert sumar(-4, 9) == 5",
+        "assert sumar(0, 0) == 0"
+      ],
+      "pass_threshold": 1.0,
+      "max_repeat": 4
+    }
+  },
+  {
+    "id": "code_02_es_par",
+    "category": "codigo_python",
+    "prompt": "Escribí una función en Python llamada es_par(n) que devuelva True si n es par y False si es impar.",
+    "check_type": "python_tests",
+    "max_new_tokens": 140,
+    "criteria": {
+      "tests": [
+        "assert es_par(4) is True",
+        "assert es_par(7) is False",
+        "assert es_par(0) is True",
+        "assert es_par(-6) is True"
+      ],
+      "pass_threshold": 1.0,
+      "max_repeat": 4
+    }
+  },
+  {
+    "id": "code_03_invertir_texto",
+    "category": "codigo_python",
+    "prompt": "Escribí una función en Python llamada invertir_texto(texto) que devuelva la cadena al revés.",
+    "check_type": "python_tests",
+    "max_new_tokens": 140,
+    "criteria": {
+      "tests": [
+        "assert invertir_texto('hola') == 'aloh'",
+        "assert invertir_texto('') == ''",
+        "assert invertir_texto('1234') == '4321'"
+      ],
+      "pass_threshold": 1.0,
+      "max_repeat": 4
+    }
+  },
+  {
+    "id": "code_04_maximo_lista",
+    "category": "codigo_python",
+    "prompt": "Escribí una función en Python llamada maximo_lista(nums) que devuelva el mayor elemento de una lista no vacía nums.",
+    "check_type": "python_tests",
+    "max_new_tokens": 150,
+    "criteria": {
+      "tests": [
+        "assert maximo_lista([3, 9, 2]) == 9",
+        "assert maximo_lista([-5, -2, -10]) == -2",
+        "assert maximo_lista([42]) == 42"
+      ],
+      "pass_threshold": 1.0,
+      "max_repeat": 4
+    }
+  },
+  {
+    "id": "code_05_contar_vocales",
+    "category": "codigo_python",
+    "prompt": "Escribí una función en Python llamada contar_vocales(texto) que devuelva cuántas vocales (a, e, i, o, u, mayúsculas o minúsculas) hay en texto.",
+    "check_type": "python_tests",
+    "max_new_tokens": 160,
+    "criteria": {
+      "tests": [
+        "assert contar_vocales('hola') == 2",
+        "assert contar_vocales('AEIOU') == 5",
+        "assert contar_vocales('xyz') == 0"
+      ],
+      "pass_threshold": 1.0,
+      "max_repeat": 4
+    }
+  },
+  {
+    "id": "code_06_factorial",
+    "category": "codigo_python",
+    "prompt": "Escribí una función en Python llamada factorial(n) que devuelva el factorial de un entero no negativo n (factorial(0) == 1).",
+    "check_type": "python_tests",
+    "max_new_tokens": 160,
+    "criteria": {
+      "tests": [
+        "assert factorial(0) == 1",
+        "assert factorial(1) == 1",
+        "assert factorial(5) == 120"
+      ],
+      "pass_threshold": 1.0,
+      "max_repeat": 4
+    }
+  },
+  {
+    "id": "code_07_filtrar_pares",
+    "category": "codigo_python",
+    "prompt": "Escribí una función en Python llamada filtrar_pares(nums) que devuelva una lista solo con los números pares de nums manteniendo el orden.",
+    "check_type": "python_tests",
+    "max_new_tokens": 160,
+    "criteria": {
+      "tests": [
+        "assert filtrar_pares([1, 2, 3, 4, 5, 6]) == [2, 4, 6]",
+        "assert filtrar_pares([1, 3, 5]) == []",
+        "assert filtrar_pares([0, -2, 7]) == [0, -2]"
+      ],
+      "pass_threshold": 1.0,
+      "max_repeat": 4
+    }
+  },
+  {
+    "id": "reason_01_aritmetica",
+    "category": "razonamiento_y_logica",
+    "prompt": "Tenía 24 caramelos, regalé 9 a una amiga y luego compré 5 más. ¿Cuántos caramelos tengo ahora?",
+    "check_type": "regex_answer",
+    "max_new_tokens": 160,
+    "criteria": {
+      "pattern": "\\b(20|veinte)\\b",
+      "max_repeat": 3
+    }
+  },
+  {
+    "id": "reason_02_precio_total",
+    "category": "razonamiento_y_logica",
+    "prompt": "Un cuaderno cuesta 35 pesos y cada lápiz cuesta 12 pesos. Si compro 2 cuadernos y 3 lápices, ¿cuánto pago en total?",
+    "check_type": "regex_answer",
+    "max_new_tokens": 160,
+    "criteria": {
+      "pattern": "\\b106\\b",
+      "max_repeat": 3
+    }
+  },
+  {
+    "id": "reason_03_transitiva",
+    "category": "razonamiento_y_logica",
+    "prompt": "Si Lucía es más alta que Sofía, y Sofía es más alta que Mateo, ¿quién es el más bajo de los tres?",
+    "check_type": "regex_answer",
+    "max_new_tokens": 140,
+    "criteria": {
+      "pattern": "\\bmateo\\b",
+      "max_repeat": 3
+    }
+  },
+  {
+    "id": "reason_04_velocidad",
+    "category": "razonamiento_y_logica",
+    "prompt": "Un tren avanza a 80 km por hora de forma constante. ¿Cuántos kilómetros recorre en 2 horas y media?",
+    "check_type": "regex_answer",
+    "max_new_tokens": 160,
+    "criteria": {
+      "pattern": "\\b(200|doscientos)\\b",
+      "max_repeat": 3
+    }
+  },
+  {
+    "id": "know_01_variable_python",
+    "category": "conocimiento_es",
+    "prompt": "Explicá en palabras simples qué es una variable en Python con un ejemplo corto.",
+    "check_type": "keywords",
+    "max_new_tokens": 150,
+    "criteria": {
+      "any_groups": [
+        ["variable", "nombre"],
+        ["guardar", "almacenar", "valor", "dato", "="]
+      ],
+      "min_words": 8,
+      "max_repeat": 3
+    }
+  },
+  {
+    "id": "know_02_lista_vs_tupla",
+    "category": "conocimiento_es",
+    "prompt": "¿Cuál es la diferencia principal entre una lista y una tupla en Python?",
+    "check_type": "keywords",
+    "max_new_tokens": 150,
+    "criteria": {
+      "any_groups": [
+        ["mutable", "modificar", "cambiar", "editar"],
+        ["inmutable", "no se puede modificar", "no cambia", "fija"]
+      ],
+      "min_words": 8,
+      "max_repeat": 3
+    }
+  },
+  {
+    "id": "know_03_recursividad",
+    "category": "conocimiento_es",
+    "prompt": "Explicá qué es la recursividad en programación y por qué necesita un caso base.",
+    "check_type": "keywords",
+    "max_new_tokens": 160,
+    "criteria": {
+      "any_groups": [
+        ["se llama a sí misma", "llamar", "a sí misma", "misma función", "recurs"],
+        ["caso base", "detener", "terminar", "infinit"]
+      ],
+      "min_words": 8,
+      "max_repeat": 3
+    }
+  },
+  {
+    "id": "know_04_cielo_azul",
+    "category": "conocimiento_es",
+    "prompt": "¿Por qué el cielo se ve azul durante un día despejado?",
+    "check_type": "keywords",
+    "max_new_tokens": 150,
+    "criteria": {
+      "any_of": ["luz", "sol", "atmósfera", "atmosfera", "dispers", "rayleigh", "onda"],
+      "min_any": 2,
+      "min_words": 8,
+      "max_repeat": 3
+    }
+  }
+]

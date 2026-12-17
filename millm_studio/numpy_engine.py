@@ -3,6 +3,7 @@
 from collections import OrderedDict
 import io
 import math
+import os
 import pickle
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import zipfile
@@ -261,6 +262,16 @@ def load_pt_without_torch(path: str) -> Tuple[Dict[str, Any], Dict[str, np.ndarr
         has_qnorm = any(k.endswith(".attn.q_norm.weight") for k in state)
         cfg["use_qk_norm"] = has_qnorm
     return cfg, state
+
+
+def load_checkpoint_without_torch(path: str) -> Tuple[Dict[str, Any], Dict[str, np.ndarray]]:
+    """Carga (config_dict, state_dict_numpy) desde .safetensors o .pt sin importar torch."""
+    file_path = os.fspath(path)
+    if file_path.lower().endswith(".safetensors"):
+        from .safetensors_io import load_safetensors
+
+        return load_safetensors(file_path)
+    return load_pt_without_torch(file_path)
 
 
 class LinearWeight:
@@ -551,7 +562,7 @@ class NumPyMiLLM:
 
     @classmethod
     def from_checkpoint(cls, path: str, quant: str = "fp32") -> Tuple["NumPyMiLLM", Dict[str, Any]]:
-        cfg, state = load_pt_without_torch(path)
+        cfg, state = load_checkpoint_without_torch(path)
         model = cls(cfg, state, quant=quant)
         return model, cfg
 
@@ -580,7 +591,7 @@ class NumPyMiLLM:
                 total += 2 * self.head_dim
         return total
 
-    def _forward_step(
+    def _forward_hidden(
         self,
         token_ids: Sequence[int],
         start_pos: int,
@@ -647,10 +658,41 @@ class NumPyMiLLM:
             h_mlp = _rms_norm(x_cur, layer.post_attn_norm, self.rms_eps)
             mlp_out = layer.down_proj.matmul(_silu(layer.gate_proj.matmul(h_mlp)) * layer.up_proj.matmul(h_mlp))
             x_cur = x_cur + mlp_out
+        return x_cur
 
-        last_vec = x_cur if is_single else x_cur[-1]
+    def _forward_step(
+        self,
+        token_ids: Sequence[int],
+        start_pos: int,
+        k_caches: List[np.ndarray],
+        v_caches: List[np.ndarray],
+    ) -> np.ndarray:
+        x_cur = self._forward_hidden(token_ids, start_pos=start_pos, k_caches=k_caches, v_caches=v_caches)
+        last_vec = x_cur if len(token_ids) == 1 else x_cur[-1]
         last_norm = _rms_norm(last_vec, self.norm, self.rms_eps)
         return self.lm_head.matmul(last_norm)
+
+    def forward_all_logits(self, token_ids: Sequence[int]) -> np.ndarray:
+        """Ejecuta el forward completo sobre token_ids y devuelve logits (seq_len, vocab_size) en float32."""
+        ids = [int(t) for t in token_ids]
+        seq_len = len(ids)
+        if seq_len == 0:
+            raise ValueError("token_ids no puede estar vacío en forward_all_logits.")
+        if seq_len > self.max_ctx:
+            raise ValueError(f"La secuencia ({seq_len}) supera max_ctx ({self.max_ctx}).")
+        k_caches = [
+            np.zeros((self.n_kv_heads, seq_len, self.head_dim), dtype=np.float32)
+            for _ in range(self.num_layers)
+        ]
+        v_caches = [
+            np.zeros((self.n_kv_heads, seq_len, self.head_dim), dtype=np.float32)
+            for _ in range(self.num_layers)
+        ]
+        hidden = self._forward_hidden(ids, start_pos=0, k_caches=k_caches, v_caches=v_caches)
+        if hidden.ndim == 1:
+            hidden = hidden[None, :]
+        normed = _rms_norm(hidden, self.norm, self.rms_eps)
+        return np.ascontiguousarray(self.lm_head.matmul(normed), dtype=np.float32)
 
     def generate(
         self,

@@ -1,46 +1,61 @@
-# Comparativa Real de Herramientas LLM (PC de 4 GB + Colab Pro + Modelo Propio)
+# Comparativa Objetiva de Herramientas LLM (PC de 4 GB + Colab + Modelo Propio)
 
-Cuando preguntaste *"si existe algo mejor pues habrá que ver las opciones y ver cuál sirve para funcionar"*, evalué las 6 herramientas principales de código abierto del ecosistema LLM actual frente a tu situación real: **PC Windows con 4 GB de RAM (sin GPU ni PyTorch local), Google Colab Pro y modelo propio 100 % desde cero en español y código (sin Qwen)**.
-
----
-
-## 1. Tabla comparativa directa
-
-| Herramienta | ¿Entrena desde 0? | Ventaja principal | Limitación para tu setup actual | Veredicto para vos |
-| :--- | :--- | :--- | :--- | :--- |
-| **MiniMind** | Sí (64M–145M) | Código PyTorch minimalista muy fácil de leer; exporta pesos | Tokenizador chino/inglés, sin `Muon`, sin `QK-Norm`, sin Branch-Train-Merge ni motor offline sin PyTorch | Superado por tu propio `MiLLM-Studio` |
-| **nanochat** *(Andrej Karpathy)* | Sí (~561M) | Stack completo hermoso desde cero: tokenizador Rust, pretrain, SFT, RL e interfaz Web UI | Pensado para un nodo de **8x H100** (~$100 por corrida); en una T4/PC de 4 GB no corre como viene | Adoptamos su **Web UI local + enfoque limpio** dentro de `MiLLM-Studio v1.2` |
-| **modded-nanogpt** | Sí (124M GPT-2) | Velocidad récord de pre-entrenamiento (`Muon`, `QK-Norm`, FP8/bf16, schedules modernos) | Script de competencia multi-GPU; no es un estudio conversacional en español | Adoptamos sus ideas ganadoras (**`Muon` + `QK-Norm` + `z-Loss`**) |
-| **LitGPT** *(Lightning AI)* | Sí | Framework PyTorch modular muy sólido y ordenado | Más pesado para personalizar en T4 + PC de 4 GB sin instalar dependencias pesadas | Buena opción solo si más adelante escalás a servidores propios |
-| **Torchtune** *(PyTorch / Meta)* | Principalmente fine-tuning | Recetas puras en PyTorch (`FSDP2`, `torch.compile`) sin capas mágicas | Orientado a adaptar Llama/modelos grandes existentes en GPU local/cloud | Útil solo cuando quieras afinar modelos ajenos grandes |
-| **Unsloth + TRL** | **No** *(solo fine-tuning)* | Kernels Triton rapidísimos: ahorra hasta ~70–80 % de VRAM en SFT/DPO/GRPO | **No entrena modelos desde pesos aleatorios desde cero** | Solo sirve si algún día elegís afinar Qwen/Llama pre-entrenados |
-| **`MiLLM-Studio v1.2`** *(tu estudio)* | **Sí (100 % desde cero)** | Tokenizador 16k ES+Código, `Muon+AdamW`, `QK-Norm`, `z-Loss`, `uint16` sin padding, `BTM` (`merge`), `GRPO` 40 tareas, `/pensar`, `/debug`, **motor offline NumPy sin PyTorch + Web UI local estilo nanochat** | Todavía entrena en GPU remota de Colab cuando hay que re-entrenar | **Ganador real** porque resuelve entrenamiento en Colab + ejecución offline en 4 GB de RAM |
+Esta guía compara herramientas reales del ecosistema LLM abierto y de escritorio frente al escenario concreto del proyecto: **PC con 4 GB de RAM (sin GPU dedicada ni PyTorch local), entrenamiento remoto en Google Colab y creación educativa de LLMs propios 100 % desde cero en español y código**.
 
 ---
 
-## 2. Por qué `MiLLM-Studio v1.2` es la mejor opción funcional hoy
+## 1. Tabla comparativa por categoría
 
-Ninguna herramienta externa traía juntas estas tres cosas que necesitabas:
-1. **Entrenamiento pesado 100 % en Colab** (descarga segura en partes `<=50 MB` reensambladas sin llenar tus 4 GB de RAM).
-2. **Ejecución offline en tu PC de 4 GB SIN instalar PyTorch (~2 GB de descarga):** el nuevo módulo [numpy_engine.py](file:///C:/Users/valen/Desktop/MiLLM-Studio/millm_studio/numpy_engine.py) lee directamente tus archivos `.pt` (con un `RestrictedTorchUnpickler` seguro que bloquea clases peligrosas y solo permite tensores estándar) usando únicamente `numpy` y `tokenizers`, que ya están instalados.
-3. **Interfaz web local estilo `nanochat` ([web_ui.py](file:///C:/Users/valen/Desktop/MiLLM-Studio/millm_studio/web_ui.py)):** abre un chat limpio en tu navegador en `http://127.0.0.1:7860` con selector de checkpoint, modo `fp32` / `int8`, panel `<think>` y barras visuales **Top-3 de confianza por token**.
+| Herramienta | Liga | ¿Entrena desde 0? | Requisitos mínimos | Licencia | Enfoque y cuándo elegirlo |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **MiniMind** (`jingyaogong/minimind`) | Entrenamiento minimalista desde cero | Sí (`64M–145M`) | Python + PyTorch + GPU (`>= 4–8 GB` VRAM) | Apache-2.0 | Código PyTorch compacto y fácil de leer para estudiar arquitectura Transformer; su tokenizador original está orientado a chino/inglés. |
+| **nanochat** (`karpathy/nanochat`) | Stack educativo completo desde cero | Sí (`~561M` típico) | Nodo multi-GPU (`8× H100` como diseño base) | MIT | Referencia integral (tokenizador en Rust, pretrain, SFT, RL y Web UI limpia) pensada para cómputo cloud de alta capacidad. |
+| **modded-nanogpt** (`KellerJordan/modded-nanogpt`) | Investigación de velocidad de pretrain | Sí (`124M+` GPT-2) | Multi-GPU CUDA de gama alta (`H100`) | MIT | Banco de pruebas para acelerar convergencia (`Muon`, `QK-Norm`, `FP8/bf16`); no es un estudio de post-entrenamiento ni chat en español. |
+| **LitGPT** (`Lightning-AI/litgpt`) | Framework modular de entrenamiento | Sí (pretrain y fine-tuning) | Python + PyTorch + GPU CUDA (`>= 16–24 GB` según receta) | Apache-2.0 | Framework sólido y extensible con soporte multi-arquitectura; recomendable si escalás a servidores dedicados y equipos con GPU propia. |
+| **Unsloth + TRL** | Fine-tuning y RL eficiente | **No** (solo adapta modelos existentes) | GPU CUDA (`>= 6–8 GB` VRAM) + Triton (Linux/WSL) | Apache-2.0 (core) / AGPL-3.0 (Studio/UI) | Acelera SFT, DPO y GRPO sobre pesos abiertos ya preentrenados (Qwen, Llama, Gemma); elegilo cuando quieras calidad práctica afinando un modelo base fuerte. |
+| **llama.cpp** | Motor de inferencia C/C++ y GGUF | **No** (inferencia y cuantización) | CPU (`AVX2`/`NEON`) o GPU; desde `~100 MB` RAM en modelos chicos | MIT | Estándar para ejecutar modelos GGUF cuantizados (`Q4_K_M`, `Q8_0`) a máxima velocidad en CPU; complemento natural de `MiLLM-Studio export-gguf`. |
+| **Ollama** | Runtime y empaquetado local | **No** (ejecución y `Modelfile`) | CPU o GPU local (`>= 4–8 GB` RAM según tamaño del modelo) | MIT (motor; pesos según cada modelo) | Experiencia simple de CLI/API local compatible con OpenAI usando `Modelfile`; ideal para servir modelos `.gguf` propios o de terceros. |
+| **LM Studio** | App de escritorio para usuario final | **No** (solo inferencia local) | Windows/macOS/Linux moderno (`>= 8–16 GB` RAM para modelos útiles) | Propietario (gratis uso personal/laboral, código cerrado) | Interfaz gráfica pulida para descargar y chatear con modelos existentes; elegilo si buscás un asistente listo para usar, no entrenar ni estudiar código. |
+| **Jan** | App de escritorio local-first abierta | **No** (solo inferencia local) | PC/Mac/Linux (`>= 8 GB` RAM recomendado para modelos 3B–7B) | Apache-2.0 | Alternativa open-source a ChatGPT con servidor local compatible OpenAI para modelos ya entrenados; elegilo para uso cotidiano offline. |
+| **Your-First-LLM-Studio** | Workbench local Apple Silicon | No / Parcial (fine-tuning e inferencia MLX) | Mac con Apple Silicon (`M1/M2/M3/M4`) + MLX | Open source (ver repo GitHub) | Entorno local centrado en macOS/MLX para evaluar, comparar y afinar modelos; no apunta a Windows con 4 GB + Colab. |
+| **MiLLM-Studio** | Laboratorio 100 % desde cero (4 GB + Colab) | **Sí** (BPE, pretrain, SFT/LoRA, DPO, GRPO, R1, BTM) | PC `4 GB` RAM (NumPy/GGUF offline) + Google Colab para entrenar | MIT (código) · ver [DATASETS_LICENSES.md](./DATASETS_LICENSES.md) | Pensado para aprender y experimentar todo el ciclo de un LLM propio en español/código sin PyTorch local, exportando a `.safetensors` y `.gguf` (`Ollama`/`llama.cpp`). |
 
 ---
 
-## 3. Medición real offline en ESTA PC de 4 GB (sin PyTorch ni Colab)
+## 2. Referencias complementarias: modelos chicos y proyectos en español
 
-Ejecutado localmente sobre tu modelo entrenado nocturno `$env:USERPROFILE\mi-llm-pro-53m\millm_pro_53m_final_fp16.pt` (`53,508,480` parámetros, `temperature=0.0`, `max_new_tokens=64`, `repetition_penalty=1.15`):
+Además de las herramientas de entrenamiento e inferencia, conviene ubicar dónde queda un modelo experimental chico entrenado en Colab frente a modelos preentrenados con presupuesto industrial y proyectos abiertos en español:
 
-| Modo NumPy Offline | Tiempo de carga | RAM real en uso (`RSS`) | Pico (`Peak`) | Velocidad CPU | Respuesta real observada (`sumar`) |
+### A. Modelos chicos ya preentrenados (sub-500M)
+
+- **`SmolLM2-135M`** *(Hugging Face, `Apache-2.0`)*: modelo de ~135M parámetros entrenado sobre billones de tokens curados (principalmente inglés). Sirve como referencia realista del techo de calidad que alcanza ~135M parámetros con cómputo industrial, frente a una corrida educativa de pocas horas en Colab.
+- **`MobileLLM`** *(Meta, `FAIR Noncommercial Research License`)*: familia de ~125M–350M+ optimizada para inferencia en dispositivos móviles (arquitectura profunda/delgada, *weight sharing* y GQA). Es una referencia arquitectónica valiosa, aunque su licencia restringe usos comerciales.
+
+### B. Proyectos abiertos de referencia en español
+
+- **`Salamandra`** *(Barcelona Supercomputing Center — BSC, `Apache-2.0`, `2B` / `7B` / `40B`)*: familia abierta entrenada en el supercomputador MareNostrum 5 con foco fuerte en español, lenguas cooficiales y lenguas europeas. Ideal para despliegue o fine-tuning real si contás con GPU o suficiente RAM.
+- **`ALIA`** *(iniciativa pública española coordinada por BSC, `Apache-2.0`)*: modelos fundacionales y variantes especializadas abiertas (incluyendo versiones GGUF) orientadas a ecosistemas en español y lenguas cooficiales.
+- **`LATAM-GPT`** *(CENIA y socios de América Latina y el Caribe, enfoque abierto / open-access)*: iniciativa regional colaborativa enfocada en representación lingüística y cultural latinoamericana; parte de sus traducciones curadas publicadas en Hugging Face (`latam-gpt/es-ultrachat`, `latam-gpt/es-smoltalk`) se pueden usar en el perfil `--profile v2` de `MiLLM-Studio` (ver [DATASETS_LICENSES.md](./DATASETS_LICENSES.md)).
+
+---
+
+## 3. Medición real offline en PC de 4 GB (rendimiento del motor NumPy)
+
+> **Aclaración explícita:** esta tabla mide exclusivamente el **consumo de RAM y la velocidad de decodificación CPU del motor NumPy puro** (`millm_studio/numpy_engine.py`, sin PyTorch ni `llama.cpp`), **no la calidad ni la inteligencia del modelo**. Para medir calidad real de checkpoints usá `python -m millm_studio eval --golden --val_bin ...`.
+
+Ejecutado localmente sobre un checkpoint nocturno `millm_pro_53m_final_fp16.pt` (`53,508,480` parámetros, `temperature=0.0`, `max_new_tokens=64`, `repetition_penalty=1.15`):
+
+| Modo NumPy Offline | Tiempo de carga | RAM real en uso (`RSS`) | Pico (`Peak`) | Velocidad CPU | Ejemplo de salida observada (`sumar`) |
 | :--- | ---: | ---: | ---: | ---: | :--- |
-| **`fp32`** *(recomendado)* | `3.94 s` | **`238.7 – 244.0 MB`** | `354.9 MB` | **`3.44 – 3.62 tok/s`** | `def sumar(a, b): return a + b` (`#01 '```' 88.2%`, `#02 'python' 99.7%`, `#05 ' sum' 74.0%`) |
+| **`fp32`** *(recomendado en 53.5M)* | `3.94 s` | **`238.7 – 244.0 MB`** | `354.9 MB` | **`3.44 – 3.62 tok/s`** | `def sumar(a, b): return a + b` (`#01 '```' 88.2%`, `#02 'python' 99.7%`, `#05 ' sum' 74.0%`) |
 | **`int8`** *(mínima RAM)* | `10.57 s` | **`84.7 – 92.1 MB`** | `271.7 MB` | `1.08 – 1.13 tok/s` | `def sumar(a, b): return a + b` (`#01 '```' 87.9%`, `#02 'python' 99.7%`, `#05 ' sum' 74.1%`) |
 
-*(Nota honesta: en modo `temp=0.0` greedy con `repetition_penalty=1.15`, el prompt del bucle del 1 al 5 produjo `for i in range(1, 11): print(i)`; con `temp=0.5` en Colab había acertado `range(1, 6)`. `fp32` es más de 3 veces más rápido que `int8` y usa apenas ~244 MB, por lo que es el modo por defecto ideal en 4 GB de RAM; usá `--int8` si tenés muchos programas abiertos y querés bajar a ~92 MB).*
+*(Nota: en modo `temp=0.0` greedy con `repetition_penalty=1.15`, el prompt del bucle del 1 al 5 produjo `for i in range(1, 11): print(i)`; con `temp=0.5` en Colab había acertado `range(1, 6)`. `fp32` es más de 3 veces más rápido que `int8` en CPU NumPy y usa ~244 MB en `53.5M`; para presets `120M–150M` en PCs de 4 GB usá `--int8` o exportá a **GGUF** para correr en **`llama.cpp` / Ollama**).*
 
 ---
 
-## 4. Cómo arrancarlo ahora mismo (sin internet ni créditos de Colab)
+## 4. Cómo arrancarlo ahora mismo (sin internet ni PyTorch local)
 
-- **Chat visual en tu navegador (estilo nanochat):** doble clic en `MiLLM-Studio\start_web_ui.bat` (o `python -m millm_studio ui`).
-- **Chat directo en terminal (modo automático offline):** doble clic en `MiLLM-Studio\start_chat.bat` (o `python -m millm_studio chat --debug`).
+- **Web UI local ([web_ui.py](./millm_studio/web_ui.py)):** doble clic en `start_web_ui.bat` (Windows), `./start_web_ui.sh` (Linux/macOS) o `python -m millm_studio ui`.
+- **Chat directo en terminal ([numpy_engine.py](./millm_studio/numpy_engine.py)):** doble clic en `start_chat.bat`, `./start_chat.sh` o `python -m millm_studio chat --mode auto --debug`.
+- **Runtime nativo C/C++ (Ollama / `llama.cpp`):** exportá tu checkpoint con `python -m millm_studio export-gguf --ckpt <modelo.safetensors> --tokenizer <tokenizer.json> --out <modelo.gguf> --quant q8_0 --modelfile <ruta_Modelfile>`.

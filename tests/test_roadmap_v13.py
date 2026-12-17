@@ -560,10 +560,10 @@ class TestCLISubcommandsAndPackaging(unittest.TestCase):
         )
 
     def test_cli_helps_and_version(self):
-        self.assertEqual(__version__, "1.3.0")
+        self.assertEqual(__version__, "1.4.0")
         info = self._run_cli("info")
         self.assertEqual(info.returncode, 0, info.stderr)
-        self.assertIn("1.3.0", info.stdout)
+        self.assertIn("1.4.0", info.stdout)
 
         dpo_h = self._run_cli("dpo", "--help")
         self.assertEqual(dpo_h.returncode, 0, dpo_h.stderr)
@@ -635,11 +635,11 @@ class TestCLISubcommandsAndPackaging(unittest.TestCase):
 
             parsed = tomllib.loads(raw_pyp.decode("utf-8"))
             self.assertEqual(parsed["project"]["name"], "millm-studio")
-            self.assertEqual(parsed["project"]["version"], "1.3.0")
+            self.assertEqual(parsed["project"]["version"], "1.4.0")
             self.assertTrue(any("numpy" in dep for dep in parsed["project"]["dependencies"]))
         else:
             txt_pyp = raw_pyp.decode("utf-8")
-            self.assertIn('version = "1.3.0"', txt_pyp)
+            self.assertIn('version = "1.4.0"', txt_pyp)
 
         with open(ci_path, "r", encoding="utf-8") as fh:
             ci = fh.read()

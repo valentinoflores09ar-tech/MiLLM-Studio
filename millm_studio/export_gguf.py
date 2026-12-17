@@ -291,9 +291,9 @@ def export_gguf(
     quant: str = "q8_0",
     model_name: Optional[str] = None,
 ) -> str:
-    """Exporta un checkpoint .pt de MiLLM y su tokenizer.json a un archivo binario GGUF v3."""
+    """Exporta un checkpoint .pt o .safetensors de MiLLM y su tokenizer.json a GGUF v3."""
     import numpy as np
-    from .numpy_engine import load_pt_without_torch
+    from .numpy_engine import load_checkpoint_without_torch
 
     if quant not in SUPPORTED_QUANTS:
         raise ValueError(f"Cuantización '{quant}' no soportada. Usa una de: {SUPPORTED_QUANTS}.")
@@ -302,7 +302,7 @@ def export_gguf(
     tok_str = os.fspath(tokenizer_path)
     out_str = os.fspath(out_path)
 
-    cfg, state = load_pt_without_torch(ckpt_str)
+    cfg, state = load_checkpoint_without_torch(ckpt_str)
     if "embed_tokens.weight" not in state:
         raise ValueError(f"El checkpoint '{ckpt_str}' no contiene 'embed_tokens.weight'.")
 
@@ -558,6 +558,73 @@ def inspect_gguf_header(path: str) -> Dict[str, Any]:
     }
 
 
+def generate_ollama_modelfile(
+    gguf_filename: str,
+    system_prompt: Optional[str] = None,
+    temperature: float = 0.5,
+    top_p: float = 0.9,
+    repeat_penalty: float = 1.15,
+    num_ctx: int = 1024,
+) -> str:
+    """Genera el contenido de un Modelfile de Ollama usando la plantilla real de chat de MiLLM."""
+    gguf_ref = str(gguf_filename or "").strip()
+    if not gguf_ref:
+        raise ValueError("gguf_filename no puede estar vacío.")
+    if isinstance(num_ctx, bool) or int(num_ctx) <= 0:
+        raise ValueError(f"num_ctx debe ser un entero positivo (recibido: {num_ctx!r}).")
+    if isinstance(temperature, bool) or not math.isfinite(float(temperature)) or float(temperature) < 0.0:
+        raise ValueError(f"temperature debe ser finito y >= 0 (recibido: {temperature!r}).")
+    if isinstance(top_p, bool) or not math.isfinite(float(top_p)) or not (0.0 < float(top_p) <= 1.0):
+        raise ValueError(f"top_p debe estar en (0, 1] (recibido: {top_p!r}).")
+    if (
+        isinstance(repeat_penalty, bool)
+        or not math.isfinite(float(repeat_penalty))
+        or float(repeat_penalty) <= 0.0
+    ):
+        raise ValueError(f"repeat_penalty debe ser finito y > 0 (recibido: {repeat_penalty!r}).")
+
+    default_sys = "Sos MiLLM-ES, un asistente útil que responde en español y programación."
+    sys_text = default_sys if system_prompt is None else str(system_prompt).strip()
+    sys_escaped = sys_text.replace('"""', '\\"\\"\\"')
+
+    template_block = (
+        'TEMPLATE """{{- if .System }}<|system|>\n'
+        "{{ .System }}\n"
+        '{{ end }}{{- if .Messages }}{{- range .Messages }}{{- if eq .Role "system" }}<|system|>\n'
+        "{{ .Content }}\n"
+        '{{ else if eq .Role "user" }}<|user|>\n'
+        "{{ .Content }}\n"
+        '{{ else if eq .Role "assistant" }}<|assistant|>\n'
+        "{{ .Content }}\n"
+        "<|end|>\n"
+        "{{ end }}{{- end }}{{- else if .Prompt }}<|user|>\n"
+        "{{ .Prompt }}\n"
+        "{{ end }}<|assistant|>\n"
+        "{{ if .Response }}{{ .Response }}\n"
+        "<|end|>\n"
+        '{{ end }}"""'
+    )
+
+    lines = [f"FROM {gguf_ref}", ""]
+    if sys_escaped:
+        lines.append(f'SYSTEM """{sys_escaped}"""')
+        lines.append("")
+    lines.extend(
+        [
+            template_block,
+            "",
+            f"PARAMETER temperature {float(temperature):g}",
+            f"PARAMETER top_p {float(top_p):g}",
+            f"PARAMETER repeat_penalty {float(repeat_penalty):g}",
+            f"PARAMETER num_ctx {int(num_ctx)}",
+            'PARAMETER stop "<|end|>"',
+            'PARAMETER stop "<|eos|>"',
+            'PARAMETER stop "<|user|>"',
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="Exporta checkpoints .pt de MiLLM a formato binario GGUF v3 (puro Python/NumPy)."
@@ -572,7 +639,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Formato de pesos en GGUF (default: q8_0).",
     )
     parser.add_argument("--name", default=None, help="Nombre opcional en metadata general.name.")
+    parser.add_argument(
+        "--modelfile",
+        default=None,
+        help="Ruta opcional donde guardar un Modelfile de Ollama apuntando al .gguf.",
+    )
+    parser.add_argument(
+        "--chunk_mb",
+        type=int,
+        default=0,
+        help="Tamaño máximo en MB por fragmento .partN del .gguf (0 = sin dividir).",
+    )
     args, _ = parser.parse_known_args(argv)
+
+    if args.chunk_mb < 0:
+        raise ValueError(f"chunk_mb debe ser >= 0 (recibido: {args.chunk_mb}).")
 
     out_file = export_gguf(
         ckpt_path=args.ckpt,
@@ -588,6 +669,45 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"quant={args.quant}, {info['n_tensors']} tensores, {info['n_kv']} KV, {size_mb:.2f} MB) -> {out_file}",
         flush=True,
     )
+
+    if args.chunk_mb > 0:
+        from .merge_models import write_chunks
+
+        num_parts = write_chunks(out_file, chunk_mb=args.chunk_mb)
+        print(
+            f">>> GGUF dividido en {num_parts} parte(s) .partN <= {args.chunk_mb} MB",
+            flush=True,
+        )
+
+    if args.modelfile:
+        modelfile_path = os.fspath(args.modelfile)
+        modelfile_dir = os.path.dirname(os.path.abspath(modelfile_path))
+        if modelfile_dir:
+            os.makedirs(modelfile_dir, exist_ok=True)
+        try:
+            rel_gguf = os.path.relpath(os.path.abspath(out_file), modelfile_dir or os.getcwd())
+        except ValueError:
+            rel_gguf = os.path.abspath(out_file)
+        rel_gguf = rel_gguf.replace("\\", "/")
+        if not os.path.isabs(rel_gguf) and not rel_gguf.startswith((".", "/")):
+            rel_gguf = f"./{rel_gguf}"
+        arch = str(info["kv"].get("general.architecture", "qwen3"))
+        num_ctx = int(info["kv"].get(f"{arch}.context_length", 1024))
+        content = generate_ollama_modelfile(rel_gguf, num_ctx=num_ctx)
+        tmp_mf = modelfile_path + ".tmp"
+        try:
+            with open(tmp_mf, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(content)
+            os.replace(tmp_mf, modelfile_path)
+        except BaseException:
+            if os.path.exists(tmp_mf):
+                try:
+                    os.remove(tmp_mf)
+                except OSError:
+                    pass
+            raise
+        print(f">>> Modelfile Ollama guardado en {modelfile_path}", flush=True)
+
     return 0
 
 

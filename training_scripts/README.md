@@ -1,6 +1,6 @@
 # training_scripts — Recetas de entrenamiento MiLLM-ES 53M / 120M / 150M (Colab)
 
-Carpeta con **23 scripts numerados** (`01_…` a `23_…`), un helper `_common.py` y este índice.
+Carpeta con **24 scripts numerados** (`01_…` a `24_…`), un helper `_common.py` y este índice.
 Cada script es autónomo, usa **solo stdlib** (excepto `01`, que consulta `torch`/`tokenizers`/`datasets` si están instalados) y ejecuta la CLI real:
 
 ```bash
@@ -19,7 +19,7 @@ mediante `subprocess.run([sys.executable, "-m", "millm_studio", ...], check=True
 - **`--fresh`** (en `05`, `07`, `08`, `09`): borra el checkpoint de reanudación (`checkpoints/pretrain_resume.pt` o `sft_resume.pt`) antes de entrenar. `grpo` y `reason` no tienen resume.
 - **UTF-8**: salida forzada a UTF-8, sin emojis, mensajes en español.
 
-## Tabla de los 23 scripts
+## Tabla de los 24 scripts
 
 | N° | Archivo | Qué hace / entrena | Entrada / base | Salida | T4 aprox | Cuándo usarlo |
 |----|---------|--------------------|----------------|--------|----------|---------------|
@@ -46,8 +46,9 @@ mediante `subprocess.run([sys.executable, "-m", "millm_studio", ...], check=True
 | 21 | `21_pretrain_120m_es.py` | Pretrain **MiLLM-ES 120M** (`122.7M` params: `hidden=768`, `16` capas, `12/4` GQA, `ffn=2304`, `seq=1024`, `rope_theta=100000`, `bf16` + `--grad_checkpoint`). | `data/pretrain_tokens.bin` + `tokenizer.json` en `/content/mi_llm_120m` | `out/millm_pretrain_fp16.pt` + `checkpoints/pretrain_resume.pt` | 45–70 min (A100) / 2.5–3.5 h (L4) | Nuevo ciclo nocturno 120M |
 | 22 | `22_datos_razonamiento_es.py` | Genera `sft_razonamiento_es_multiturno.jsonl`: matemática verbal y lógica verificadas con `<think>...</think>`, `TRAIN_TASKS` Python sin fuga y diálogos multi-turno en español (`--creator_name`, `--hf_mix` opcional). | Ninguna (`datasets` opcional solo con `--hf_mix`) | `<work_dir>/data/sft_razonamiento_es_multiturno.jsonl` | < 1 min (`2–4 min` con `--hf_mix`) | Antes de `millm_studio reason --data ...` o vía receta 23 |
 | 23 | `23_pipeline_razonamiento_es_150m.py` | Pipeline completo con tope estricto **<= 150M** (`148.7M` params por defecto: `hidden=896`, `16` capas, `14/2` GQA, `ffn=2432`, `seq=1024`, `bf16` + `--grad_checkpoint`): `data → pretrain → sft → reason → export-gguf`. | `22_datos_razonamiento_es.py` + repo `millm_studio` | `millm_es_150m_reason_fp16.pt` + `.gguf` (`q8_0`) | 1.5–2 h (A100) / 4–5 h (L4) por tramo | Corrida integral español + razonamiento <= 150M |
+| 24 | `24_ablacion_vocab_y_baseline.py` | Ablación en 2 partes: (1) línea base `AdamW` sin QK-Norm/z-Loss vs `Muon+QK-Norm+z-Loss` con `eval --mode numpy --val_bin`, y (2) comparación justa de vocabularios (`--compare_vocabs 8192 12288 16384`) sobre los mismos bytes held-out (`val_bpb`). | `data/pretrain_tokens.bin`, `tokenizer.json` y split held-out (`val_tokens.bin` / `val_heldout.txt`) de 02 | `millm_abl_adamw_base/`, `millm_abl_muon_qknorm/`, `millm_abl_vocab_<V>/` y `reportes/eval_abl_*.json` | 15–25 min por corrida | Para medir aporte real de Muon+QK-Norm y calibrar vocabulario por `val_bpb` |
 
-## Orden recomendado 1 → 23
+## Orden recomendado 1 → 24
 
 1. **Preparación**: `01` → `02` → `03` → `17` (smoke test opcional pero recomendado antes de entrenar en serio).
 2. **Base**: `05` (2.500 pasos) → `06` (opcional, hasta 5.000 de 7.500). Descargá el export de 2.500 antes de `06` si lo querés conservar: `06` reescribe `out/millm_pretrain_fp16.pt`.
@@ -56,7 +57,7 @@ mediante `subprocess.run([sys.executable, "-m", "millm_studio", ...], check=True
 5. **Especialista código 1**: `08` sobre `/content/millm_code`.
 6. **Especialista código 2**: `09` (SFT problemas) → `10` (GRPO con verificador) sobre `/content/millm_code_grpo`.
 7. **Razonamiento**: `11` (corto) y/o `12` (largo) sobre `/content/millm_reason`, partiendo del chat SFT.
-8. **Ablaciones** (en cualquier momento tras `02`): `13` → `14`, `15`; evaluar con `16`.
+8. **Ablaciones** (en cualquier momento tras `02`): `13` → `14`, `15` y `24` (línea base AdamW vs Muon+QK-Norm y vocabularios por `val_bpb`); evaluar con `16` o `eval --mode numpy`.
 9. **Evaluación**: `16` con perfiles `general`, `codigo` y `razonamiento`.
 10. **Fusión (en la PC)**: descargar los checkpoints y correr `18`, `19` y `20`; comparar con `16`.
 
@@ -166,4 +167,4 @@ python -m millm_studio eval --mode local --model_dir C:\ruta\con\tokenizer --ckp
 - **`grpo`** no tiene resume; parte siempre de `<work_dir>/out/millm_sft_fp16.pt` y exporta `<work_dir>/out/millm_grpo_fp16.pt`.
 - **Staging seguro**: `_common.prepare_specialist_work_dir` nunca escribe a través de symlinks (los JSONL se escriben con `tmp + os.replace`) ni pisa archivos existentes; si `os.symlink` falla (Windows sin privilegios) copia.
 - **Evaluar/entrenar**: si te falta el paquete `millm_studio`, los scripts reales abortan con mensaje; en `--dry_run` solo avisan. Definí `MILLM_REPO=/ruta/al/repo` si `training_scripts/` no está dentro del repo.
-- **Verificación local** (Windows, PowerShell): `python -B -m py_compile` sobre todos los `.py` de `training_scripts/` y `python -B training_scripts\NN_....py --dry_run` sobre los 23 scripts; ambos deben terminar con código 0.
+- **Verificación local** (Windows, PowerShell): `python -B -m py_compile` sobre todos los `.py` de `training_scripts/` y `python -B training_scripts\NN_....py --dry_run` sobre los 24 scripts; ambos deben terminar con código 0.

@@ -24,7 +24,7 @@ jobs:
 
       - name: Compile Python sources
         run: |
-          python -B -m compileall -q millm_studio tests training_scripts
+          python -B -m compileall -q millm_studio tests training_scripts tools
 
       - name: Run unit tests
         run: python -B -m unittest discover -s tests -v

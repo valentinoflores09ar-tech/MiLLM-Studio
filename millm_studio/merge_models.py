@@ -680,9 +680,9 @@ def merge_checkpoints_numpy(
     drop_rate: float = 0.3,
     seed: int = 42,
 ) -> str:
-    """Fusiona checkpoints .pt en float32 usando solo NumPy (sin PyTorch)."""
+    """Fusiona checkpoints (.pt o .safetensors) en float32 usando solo NumPy (sin PyTorch)."""
     import numpy as np
-    from .numpy_engine import load_pt_without_torch
+    from .numpy_engine import load_checkpoint_without_torch
 
     if method not in SUPPORTED_METHODS:
         raise ValueError(f"Método '{method}' no soportado. Usa uno de: {SUPPORTED_METHODS}.")
@@ -719,14 +719,14 @@ def merge_checkpoints_numpy(
         )
         resolved_scales = _resolve_nonneg_scales(len(paths), scales)
 
-    loaded = [load_pt_without_torch(p) for p in paths]
+    loaded = [load_checkpoint_without_torch(p) for p in paths]
     configs = [item[0] for item in loaded]
     states = [item[1] for item in loaded]
 
     base_state: Optional[Dict[str, np.ndarray]] = None
     if method in ("task_arithmetic", "ties", "dare_ties"):
         base_str = os.fspath(base_path)
-        base_cfg, base_state = load_pt_without_torch(base_str)
+        base_cfg, base_state = load_checkpoint_without_torch(base_str)
         _validate_state_dicts(base_state, states, base_str, paths)
         out_cfg = base_cfg or next((c for c in configs if c), {})
         ref_state = base_state
@@ -905,19 +905,22 @@ def merge_checkpoints(
 
     import torch
 
-    loaded = [
-        _extract_checkpoint(torch.load(p, map_location="cpu", weights_only=True), p)
-        for p in paths
-    ]
+    def _load_torch_or_safetensors(path_str: str):
+        if path_str.lower().endswith(".safetensors"):
+            from .safetensors_io import load_safetensors
+
+            cfg_sf, st_np = load_safetensors(path_str)
+            return cfg_sf, {k: torch.from_numpy(v.copy()) for k, v in st_np.items()}
+        return _extract_checkpoint(torch.load(path_str, map_location="cpu", weights_only=True), path_str)
+
+    loaded = [_load_torch_or_safetensors(p) for p in paths]
     configs = [item[0] for item in loaded]
     states = [item[1] for item in loaded]
 
     base_state: Optional[Dict[str, Any]] = None
     if method in ("task_arithmetic", "ties", "dare_ties"):
         base_str = os.fspath(base_path)
-        base_cfg, base_state = _extract_checkpoint(
-            torch.load(base_str, map_location="cpu", weights_only=True), base_str
-        )
+        base_cfg, base_state = _load_torch_or_safetensors(base_str)
         _validate_state_dicts(base_state, states, base_str, paths)
         out_cfg = base_cfg or next((c for c in configs if c), {})
         ref_state = base_state

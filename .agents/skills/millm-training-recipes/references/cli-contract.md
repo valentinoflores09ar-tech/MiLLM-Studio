@@ -21,16 +21,16 @@ modulo correspondiente en `millm_studio/` y `references/fusion-y-eval.md`.
 | `check` | (sin flags) |
 | `colab-status` | `--session` |
 | `colab-stop` | `--session` |
-| `data` | `--work_dir` `--wiki_mb` `--vocab_size` `--custom_jsonl` `--profile` |
+| `data` | `--work_dir` `--wiki_mb` `--vocab_size` `--custom_jsonl` `--profile` `--val_mb` |
 | `tokenizer` | `--inputs` `--output` `--vocab_size` `--min_frequency` |
-| `pretrain` | `--work_dir` `--optimizer` `--use_qk_norm` `--z_loss` `--vocab_size` `--hidden_size` `--num_layers` `--num_heads` `--num_kv_heads` `--intermediate_size` `--rope_theta` `--grad_checkpoint` `--target_steps` `--total_steps` `--batch_size` `--grad_accum` `--seq_len` `--lr` `--muon_lr` `--min_lr` `--warmup_steps` `--save_every` `--log_every` `--init_from` `--dtype` `--compile` `--rope_scaling_factor` `--chunk_mb` |
+| `pretrain` | `--work_dir` `--optimizer` `--use_qk_norm` `--z_loss` `--vocab_size` `--hidden_size` `--num_layers` `--num_heads` `--num_kv_heads` `--intermediate_size` `--rope_theta` `--grad_checkpoint` `--target_steps` `--total_steps` `--batch_size` `--grad_accum` `--seq_len` `--lr` `--muon_lr` `--min_lr` `--warmup_steps` `--save_every` `--log_every` `--eval_every` `--eval_blocks` `--metrics_out` `--init_from` `--dtype` `--compile` `--rope_scaling_factor` `--chunk_mb` |
 | `sft` | `--work_dir` `--optimizer` `--epochs` `--batch_size` `--grad_accum` `--lr` `--muon_lr` `--max_samples` `--target_steps` `--log_every` `--save_every` `--lora_rank` `--lora_alpha` `--dtype` `--compile` `--grad_checkpoint` `--chunk_mb` |
 | `dpo` | `--work_dir` `--base_ckpt` `--data` `--steps` `--lr` `--beta` `--batch_size` `--grad_accum` `--chunk_mb` `--dtype` `--out_name` |
 | `grpo` | `--work_dir` `--steps` `--group_size` `--lr` `--kl_beta` `--verifier_timeout` `--chunk_mb` |
 | `reason` | `--work_dir` `--base_ckpt` `--out_name` `--data` `--steps` `--batch_size` `--grad_accum` `--lr` `--think_weight` `--dtype` `--grad_checkpoint` `--compile` `--chunk_mb` |
 | `merge` | `--method` `--ckpts` `--out` `--base` `--weights` `--scales` `--t` `--density` `--drop_rate` `--seed` `--chunk_mb` |
-| `export-gguf` | `--ckpt` `--tokenizer` `--out` `--quant` `--name` |
-| `eval` | `--mode` `--session` `--remote_dir` `--model_dir` `--ckpts` `--out_md` `--temperature` `--top_p` `--max_new_tokens` `--repetition_penalty` `--int8` `--prompts` `--out-md` |
+| `export-gguf` | `--ckpt` `--tokenizer` `--out` `--quant` `--name` `--modelfile` `--chunk_mb` |
+| `eval` | `--mode` `--session` `--remote_dir` `--model_dir` `--ckpts` `--out_md` `--out_json` `--golden` `--rubric_file` `--val_bin` `--val_meta` `--val_text` `--val_seq_len` `--val_max_blocks` `--verifier_timeout` `--temperature` `--top_p` `--max_new_tokens` `--repetition_penalty` `--int8` `--prompts` `--out-md` `--out-json` |
 | `watch` | `--log` `--follow` `--interval` `--title` |
 | `chat` | `--mode` `--session` `--remote_dir` `--model_dir` `--ckpt` `--int8` `--temperature` `--top_p` `--max_new_tokens` `--no-think` `--force-think` `--debug` |
 | `ui` | `--host` `--port` `--model_dir` `--ckpt` `--int8` `--no-browser` |
@@ -48,13 +48,13 @@ Notas de flags:
 
 ```text
 usage: millm_studio [-h]
-                    {info,check,colab-status,colab-stop,data,tokenizer,pretrain,sft,dpo,grpo,reason,merge,export-gguf,eval,watch,chat,ui}
+                    {info,check,colab-status,colab-stop,data,tokenizer,pretrain,sft,dpo,grpo,reason,merge,export-gguf,export-safetensors,eval,watch,chat,ui}
                     ...
 
 MiLLM-Studio CLI
 
 positional arguments:
-  {info,check,colab-status,colab-stop,data,tokenizer,pretrain,sft,dpo,grpo,reason,merge,export-gguf,eval,watch,chat,ui}
+  {info,check,colab-status,colab-stop,data,tokenizer,pretrain,sft,dpo,grpo,reason,merge,export-gguf,export-safetensors,eval,watch,chat,ui}
     info                Muestra las mejoras y arquitectura de MiLLM-Studio
     check               Verifica entorno local, paquetes y modelos guardados
     colab-status        Estado de la sesión de Colab
@@ -70,6 +70,8 @@ positional arguments:
     reason              Ejecuta módulo reason (usa --help tras el subcomando)
     merge               Ejecuta módulo merge (usa --help tras el subcomando)
     export-gguf         Ejecuta módulo export-gguf (usa --help tras el
+                        subcomando)
+    export-safetensors  Ejecuta módulo export-safetensors (usa --help tras el
                         subcomando)
     eval                Ejecuta módulo eval (usa --help tras el subcomando)
     watch               Ejecuta módulo watch (usa --help tras el subcomando)
@@ -123,7 +125,7 @@ options:
 ```text
 usage: __main__.py [-h] [--work_dir WORK_DIR] [--wiki_mb WIKI_MB]
                    [--vocab_size VOCAB_SIZE] [--custom_jsonl CUSTOM_JSONL]
-                   [--profile {v1,v2}]
+                   [--profile {v1,v2}] [--val_mb VAL_MB]
 
 Construye datasets y tokenizador BPE para MiLLM-Studio.
 
@@ -136,6 +138,8 @@ options:
   --profile {v1,v2}     Perfil de fuentes (v1 clásico o v2 con FineWeb-2
                         spa_Latn, UltraChat/SmolTalk ES, OASST1/2 y chat
                         casual).
+  --val_mb VAL_MB       MB reservados como split held-out (val_tokens.bin +
+                        val_heldout.txt; 0 = desactivar).
 ```
 
 ## `millm_studio tokenizer --help`
@@ -170,8 +174,10 @@ usage: __main__.py [-h] [--work_dir WORK_DIR] [--optimizer {muon,adamw}]
                    [--seq_len SEQ_LEN] [--lr LR] [--muon_lr MUON_LR]
                    [--min_lr MIN_LR] [--warmup_steps WARMUP_STEPS]
                    [--save_every SAVE_EVERY] [--log_every LOG_EVERY]
-                   [--init_from INIT_FROM] [--dtype {auto,fp16,bf16}]
-                   [--compile] [--rope_scaling_factor ROPE_SCALING_FACTOR]
+                   [--eval_every EVAL_EVERY] [--eval_blocks EVAL_BLOCKS]
+                   [--metrics_out METRICS_OUT] [--init_from INIT_FROM]
+                   [--dtype {auto,fp16,bf16}] [--compile]
+                   [--rope_scaling_factor ROPE_SCALING_FACTOR]
                    [--chunk_mb CHUNK_MB]
 
 Pre-entrenamiento MiLLM desde cero.
@@ -209,6 +215,16 @@ options:
   --warmup_steps WARMUP_STEPS
   --save_every SAVE_EVERY
   --log_every LOG_EVERY
+  --eval_every EVAL_EVERY
+                        Cada cuántos pasos evaluar val_loss/val_ppl/val_bpb
+                        sobre data/val_tokens.bin (0 = desactivar).
+  --eval_blocks EVAL_BLOCKS
+                        Cantidad máxima de bloques held-out por evaluación
+                        (default 32).
+  --metrics_out METRICS_OUT
+                        Archivo JSONL para métricas de
+                        entrenamiento/validación (default:
+                        <work_dir>/out/metrics.jsonl).
   --init_from INIT_FROM
                         Checkpoint .pt opcional para inicializar pesos (sin
                         reanudar optimizer/step).
@@ -404,6 +420,7 @@ options:
 ```text
 usage: __main__.py [-h] --ckpt CKPT --tokenizer TOKENIZER --out OUT
                    [--quant {f32,f16,q8_0}] [--name NAME]
+                   [--modelfile MODELFILE] [--chunk_mb CHUNK_MB]
 
 Exporta checkpoints .pt de MiLLM a formato binario GGUF v3 (puro
 Python/NumPy).
@@ -417,14 +434,25 @@ options:
   --quant {f32,f16,q8_0}
                         Formato de pesos en GGUF (default: q8_0).
   --name NAME           Nombre opcional en metadata general.name.
+  --modelfile MODELFILE
+                        Ruta opcional donde guardar un Modelfile de Ollama
+                        apuntando al .gguf.
+  --chunk_mb CHUNK_MB   Tamaño máximo en MB por fragmento .partN del .gguf (0
+                        = sin dividir).
 ```
 
 ## `millm_studio eval --help`
 
 ```text
-usage: __main__.py [-h] [--mode {colab,local}] [--session SESSION]
+usage: __main__.py [-h] [--mode {colab,local,numpy}] [--session SESSION]
                    [--remote_dir REMOTE_DIR] [--model_dir MODEL_DIR]
                    [--ckpts CKPTS [CKPTS ...]] [--out_md OUT_MD]
+                   [--out_json OUT_JSON] [--golden]
+                   [--rubric_file RUBRIC_FILE] [--val_bin VAL_BIN]
+                   [--val_meta VAL_META] [--val_text VAL_TEXT]
+                   [--val_seq_len VAL_SEQ_LEN]
+                   [--val_max_blocks VAL_MAX_BLOCKS]
+                   [--verifier_timeout VERIFIER_TIMEOUT]
                    [--temperature TEMPERATURE] [--top_p TOP_P]
                    [--max_new_tokens MAX_NEW_TOKENS]
                    [--repetition_penalty REPETITION_PENALTY] [--int8]
@@ -434,15 +462,27 @@ Benchmark comparativo de checkpoints MiLLM-ES.
 
 options:
   -h, --help            show this help message and exit
-  --mode {colab,local}
+  --mode {colab,local,numpy}
   --session SESSION
   --remote_dir REMOTE_DIR
   --model_dir MODEL_DIR
   --ckpts CKPTS [CKPTS ...]
-                        Checkpoints a evaluar (nombres en out/ o rutas
-                        completas).
+                        Checkpoints a evaluar (nombres en
+                        model_dir/.pt/.safetensors o 'auto').
   --out_md OUT_MD, --out-md OUT_MD
                         Archivo Markdown de salida.
+  --out_json OUT_JSON, --out-json OUT_JSON
+                        Reporte JSON completo.
+  --golden              Evalúa los 20 prompts fijos con rúbrica y pass@1.
+  --rubric_file RUBRIC_FILE
+                        JSON alternativo de prompts con rúbrica.
+  --val_bin VAL_BIN     Split held-out val_tokens.bin para medir
+                        val_bpb/val_ppl.
+  --val_meta VAL_META   Archivo val_meta.json opcional asociado a --val_bin.
+  --val_text VAL_TEXT   Archivo held-out val_heldout.txt para comparar vocabs.
+  --val_seq_len VAL_SEQ_LEN
+  --val_max_blocks VAL_MAX_BLOCKS
+  --verifier_timeout VERIFIER_TIMEOUT
   --temperature TEMPERATURE
   --top_p TOP_P
   --max_new_tokens MAX_NEW_TOKENS

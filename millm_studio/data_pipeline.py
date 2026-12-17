@@ -2,9 +2,11 @@
 
 import argparse
 import json
+import math
 import os
 import random
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+import zlib
 
 from .tokenizer_train import train_bpe_tokenizer
 
@@ -93,15 +95,119 @@ def extract_oasst_es_pairs(
     return pairs
 
 
+def should_route_to_heldout(
+    clean_text: str,
+    kind: str,
+    val_es_bytes: int,
+    val_code_bytes: int,
+    val_es_limit: int,
+    val_code_limit: int,
+    modulo: int = 50,
+) -> bool:
+    """Decide determinísticamente si un documento va al split held-out sin tocar train/SFT."""
+    if modulo <= 0 or not clean_text:
+        return False
+    rem = (val_es_limit - val_es_bytes) if kind == "es" else (val_code_limit - val_code_bytes)
+    if rem <= 0:
+        return False
+    return (zlib.crc32(clean_text.encode("utf-8")) % modulo) == 0
+
+
+def _encode_eos_file(raw_txt_path: str, tok: Any, out_bin_path: str, eos_id: int) -> Tuple[int, List[int], int]:
+    """Tokeniza un archivo delimitado por '<|eos|>\\n' a memmap uint16 y devuelve (total_tokens, sample_ids, docs)."""
+    import numpy as np
+
+    total_tokens = 0
+    doc_count = 0
+    buf: List[str] = []
+    all_val_ids: List[int] = []
+
+    def _flush_batch(batch: List[str], fh_out) -> None:
+        nonlocal total_tokens
+        ids_flat: List[int] = []
+        for enc in tok.encode_batch(batch):
+            ids_flat.extend(enc.ids)
+            ids_flat.append(eos_id)
+        if ids_flat:
+            np.asarray(ids_flat, dtype=np.uint16).tofile(fh_out)
+            total_tokens += len(ids_flat)
+            if total_tokens <= 2_000_000:
+                all_val_ids.extend(ids_flat)
+
+    with open(raw_txt_path, "r", encoding="utf-8") as f_in, open(out_bin_path, "wb") as f_out:
+        cur: List[str] = []
+        for line in f_in:
+            if line == "<|eos|>\n":
+                doc = "".join(cur).strip()
+                cur = []
+                if doc:
+                    buf.append(doc)
+                    doc_count += 1
+                if len(buf) >= 2048:
+                    _flush_batch(buf, f_out)
+                    buf = []
+            else:
+                cur.append(line)
+        if cur:
+            doc = "".join(cur).strip()
+            if doc:
+                buf.append(doc)
+                doc_count += 1
+        if buf:
+            _flush_batch(buf, f_out)
+    return total_tokens, all_val_ids, doc_count
+
+
+def tokenize_heldout_file(
+    val_raw_path: str,
+    tok: Any,
+    val_bin_path: str,
+    meta_path: str,
+    val_es_bytes: int,
+    val_code_bytes: int,
+    val_docs: int,
+    vocab_size: int,
+    profile: str,
+) -> Dict[str, Any]:
+    """Tokeniza val_heldout.txt -> val_tokens.bin y genera val_meta.json con bytes UTF-8 reales."""
+    eos_id = tok.token_to_id("<|eos|>")
+    total_tokens, val_ids, parsed_docs = _encode_eos_file(val_raw_path, tok, val_bin_path, eos_id)
+    decoded_bytes = 0
+    if val_ids:
+        decoded_bytes = len(tok.decode(val_ids, skip_special_tokens=False).encode("utf-8"))
+        if len(val_ids) < total_tokens and val_ids:
+            decoded_bytes = int(round(decoded_bytes * (total_tokens / float(len(val_ids)))))
+    raw_bytes = int(val_es_bytes + val_code_bytes)
+    utf8_bytes = decoded_bytes if decoded_bytes > 0 else max(1, raw_bytes)
+    bytes_per_token = float(utf8_bytes) / float(max(1, total_tokens))
+    meta = {
+        "val_tokens": int(total_tokens),
+        "val_utf8_bytes": int(utf8_bytes),
+        "val_raw_bytes": raw_bytes,
+        "bytes_per_token": round(bytes_per_token, 6),
+        "val_es_bytes": int(val_es_bytes),
+        "val_code_bytes": int(val_code_bytes),
+        "val_docs": int(val_docs or parsed_docs),
+        "vocab_size": int(vocab_size),
+        "profile": profile,
+    }
+    with open(meta_path, "w", encoding="utf-8") as mf:
+        json.dump(meta, mf, ensure_ascii=False, indent=2)
+    return meta
+
+
 def build_datasets(
     work_dir: str = "/content/mi_llm",
     wiki_mb: int = 220,
     vocab_size: int = 16384,
     custom_jsonl: Optional[str] = None,
     profile: str = "v1",
+    val_mb: float = 2.0,
 ):
     if profile not in SUPPORTED_PROFILES:
         raise ValueError(f"Perfil '{profile}' no soportado. Usa uno de: {SUPPORTED_PROFILES}.")
+    if isinstance(val_mb, bool) or not math.isfinite(float(val_mb)) or float(val_mb) < 0.0:
+        raise ValueError(f"val_mb debe ser finito y >= 0 (recibido: {val_mb!r}).")
 
     import numpy as np
     from datasets import load_dataset
@@ -111,6 +217,9 @@ def build_datasets(
     raw_path = os.path.join(data_dir, "pretrain_raw.txt")
     tok_es_path = os.path.join(data_dir, "tok_es.txt")
     tok_code_path = os.path.join(data_dir, "tok_code.txt")
+    val_raw_path = os.path.join(data_dir, "val_heldout.txt")
+    val_bin_path = os.path.join(data_dir, "val_tokens.bin")
+    val_meta_path = os.path.join(data_dir, "val_meta.json")
     sft_path = os.path.join(data_dir, "sft_chat.jsonl")
     tok_path = os.path.join(work_dir, "tokenizer.json")
     bin_path = os.path.join(data_dir, "pretrain_tokens.bin")
@@ -119,22 +228,40 @@ def build_datasets(
     tok_es_limit = 45 * 1024 * 1024
     tok_code_limit = 45 * 1024 * 1024
     wiki_target = wiki_mb * 1024 * 1024
+    val_target_bytes = int(round(float(val_mb) * 1024 * 1024))
+    val_es_limit = val_target_bytes // 2
+    val_code_limit = val_target_bytes - val_es_limit
 
     with open(raw_path, "w", encoding="utf-8") as f_raw, \
          open(tok_es_path, "w", encoding="utf-8") as f_tok_es, \
-         open(tok_code_path, "w", encoding="utf-8") as f_tok_code:
+         open(tok_code_path, "w", encoding="utf-8") as f_tok_code, \
+         open(val_raw_path, "w", encoding="utf-8") as f_val:
 
         es_bytes = 0
         code_bytes = 0
+        val_es_bytes = 0
+        val_code_bytes = 0
+        val_docs = 0
 
-        def write_doc(text: str, kind: str) -> int:
-            nonlocal es_bytes, code_bytes
+        def write_doc(text: str, kind: str, allow_val: bool = True) -> int:
+            nonlocal es_bytes, code_bytes, val_es_bytes, val_code_bytes, val_docs
             clean = text.strip()
             if not clean:
                 return 0
             block = clean + "\n<|eos|>\n"
-            f_raw.write(block)
             n = len(block.encode("utf-8"))
+            if allow_val and val_target_bytes > 0 and should_route_to_heldout(
+                clean, kind, val_es_bytes, val_code_bytes, val_es_limit, val_code_limit
+            ):
+                f_val.write(block)
+                val_docs += 1
+                if kind == "es":
+                    val_es_bytes += n
+                else:
+                    val_code_bytes += n
+                return 0
+
+            f_raw.write(block)
             if kind == "es" and es_bytes < tok_es_limit:
                 f_tok_es.write(block)
                 es_bytes += n
@@ -142,6 +269,14 @@ def build_datasets(
                 f_tok_code.write(block)
                 code_bytes += n
             return n
+
+        def write_sft_doc(u: str, a: str, source: str, kind: str, allow_val: bool = True) -> bool:
+            doc_str = f"<|user|>\n{u}\n<|assistant|>\n{a}\n<|end|>"
+            n_written = write_doc(doc_str, kind, allow_val=allow_val)
+            if n_written == 0:
+                return False
+            sft_pairs.append({"user": u, "assistant": a, "source": source})
+            return True
 
         if profile == "v1":
             print(f">>> [perfil v1] Descargando Wikipedia ES hasta {wiki_mb} MB...", flush=True)
@@ -162,8 +297,7 @@ def build_datasets(
                     u = (convs[0].get("value") or "").strip()
                     a = (convs[1].get("value") or "").strip()
                     if u and a:
-                        write_doc(f"<|user|>\n{u}\n<|assistant|>\n{a}\n<|end|>", "es")
-                        sft_pairs.append({"user": u, "assistant": a, "source": "alpaca-gpt4-es"})
+                        write_sft_doc(u, a, "alpaca-gpt4-es", "es")
                         if len(sft_pairs) >= 24000:
                             break
 
@@ -175,8 +309,7 @@ def build_datasets(
                 out = (row.get("output") or "").strip()
                 if inst and out:
                     u = f"{inst}\n\nEntrada:\n{inp}" if inp else inst
-                    write_doc(f"<|user|>\n{u}\n<|assistant|>\n{out}\n<|end|>", "es")
-                    sft_pairs.append({"user": u, "assistant": out, "source": "bertin-es"})
+                    write_sft_doc(u, out, "bertin-es", "es")
         else:
             fw_target = int(wiki_target * 0.75)
             wiki_rem_target = max(0, wiki_target - fw_target)
@@ -203,9 +336,8 @@ def build_datasets(
             uc_count = 0
             for row in load_dataset("latam-gpt/es-ultrachat", split="train", streaming=True):
                 for u, a in extract_chat_pairs_from_messages(row.get("messages") or []):
-                    write_doc(f"<|user|>\n{u}\n<|assistant|>\n{a}\n<|end|>", "es")
-                    sft_pairs.append({"user": u, "assistant": a, "source": "es-ultrachat"})
-                    uc_count += 1
+                    if write_sft_doc(u, a, "es-ultrachat", "es"):
+                        uc_count += 1
                     if uc_count >= 24000:
                         break
                 if uc_count >= 24000:
@@ -214,9 +346,8 @@ def build_datasets(
             sm_count = 0
             for row in load_dataset("latam-gpt/es-smoltalk", split="train", streaming=True):
                 for u, a in extract_chat_pairs_from_messages(row.get("messages") or []):
-                    write_doc(f"<|user|>\n{u}\n<|assistant|>\n{a}\n<|end|>", "es")
-                    sft_pairs.append({"user": u, "assistant": a, "source": "es-smoltalk"})
-                    sm_count += 1
+                    if write_sft_doc(u, a, "es-smoltalk", "es"):
+                        sm_count += 1
                     if sm_count >= 24000:
                         break
                 if sm_count >= 24000:
@@ -231,17 +362,19 @@ def build_datasets(
                     max_pairs=10000,
                 )
                 for u, a in oasst_pairs:
-                    write_doc(f"<|user|>\n{u}\n<|assistant|>\n{a}\n<|end|>", "es")
-                    sft_pairs.append({"user": u, "assistant": a, "source": src_tag})
+                    write_sft_doc(u, a, src_tag, "es")
 
             casual_count = 0
             for row in load_dataset("mariagrandury/SpanishCasualChat", split="train", streaming=True):
                 q = (row.get("question") or "").strip()
                 a = (row.get("answer") or "").strip()
                 if q and a:
-                    for _ in range(3):
-                        write_doc(f"<|user|>\n{q}\n<|assistant|>\n{a}\n<|end|>", "es")
-                        sft_pairs.append({"user": q, "assistant": a, "source": "spanish-casual-chat"})
+                    doc_str = f"<|user|>\n{q}\n<|assistant|>\n{a}\n<|end|>"
+                    if write_doc(doc_str, "es", allow_val=True) == 0:
+                        continue
+                    sft_pairs.append({"user": q, "assistant": a, "source": "spanish-casual-chat"})
+                    for _ in range(2):
+                        write_sft_doc(q, a, "spanish-casual-chat", "es", allow_val=False)
                     casual_count += 1
                     if casual_count >= 5000:
                         break
@@ -253,8 +386,8 @@ def build_datasets(
             if inst and out:
                 u = f"{inst}\n\nInput:\n{inp}" if inp else inst
                 a = out if "```" in out else f"```python\n{out}\n```"
-                write_doc(f"<|user|>\n{u}\n<|assistant|>\n{a}\n<|end|>", "code")
-                if idx < 12000:
+                doc_str = f"<|user|>\n{u}\n<|assistant|>\n{a}\n<|end|>"
+                if write_doc(doc_str, "code", allow_val=True) > 0 and idx < 12000:
                     sft_pairs.append({"user": u, "assistant": a, "source": "python-18k"})
 
         for idx, row in enumerate(load_dataset("sahil2801/CodeAlpaca-20k", split="train", streaming=True)):
@@ -263,8 +396,8 @@ def build_datasets(
             out = (row.get("output") or "").strip()
             if inst and out:
                 u = f"{inst}\n\nInput:\n{inp}" if inp else inst
-                write_doc(f"<|user|>\n{u}\n<|assistant|>\n{out}\n<|end|>", "code")
-                if idx < 8000:
+                doc_str = f"<|user|>\n{u}\n<|assistant|>\n{out}\n<|end|>"
+                if write_doc(doc_str, "code", allow_val=True) > 0 and idx < 8000:
                     sft_pairs.append({"user": u, "assistant": out, "source": "codealpaca-20k"})
 
         for idx, row in enumerate(load_dataset("TokenBender/code_instructions_122k_alpaca_style", split="train", streaming=True)):
@@ -275,8 +408,8 @@ def build_datasets(
             out = (row.get("output") or "").strip()
             if inst and out:
                 u = f"{inst}\n\nInput:\n{inp}" if inp else inst
-                write_doc(f"<|user|>\n{u}\n<|assistant|>\n{out}\n<|end|>", "code")
-                if idx < 20000:
+                doc_str = f"<|user|>\n{u}\n<|assistant|>\n{out}\n<|end|>"
+                if write_doc(doc_str, "code", allow_val=True) > 0 and idx < 20000:
                     sft_pairs.append({"user": u, "assistant": out, "source": "tokenbender-code"})
 
         for idx, row in enumerate(load_dataset("nickrosh/Evol-Instruct-Code-80k-v1", split="train", streaming=True)):
@@ -285,18 +418,16 @@ def build_datasets(
             inst = (row.get("instruction") or "").strip()
             out = (row.get("output") or "").strip()
             if inst and out:
-                write_doc(f"<|user|>\n{inst}\n<|assistant|>\n{out}\n<|end|>", "code")
-                if idx < 12000:
+                doc_str = f"<|user|>\n{inst}\n<|assistant|>\n{out}\n<|end|>"
+                if write_doc(doc_str, "code", allow_val=True) > 0 and idx < 12000:
                     sft_pairs.append({"user": inst, "assistant": out, "source": "evol-code"})
 
         for _ in range(15):
             for u, a in DEFAULT_HANDCRAFTED_QA:
-                write_doc(f"<|user|>\n{u}\n<|assistant|>\n{a}\n<|end|>", "es")
-                sft_pairs.append({"user": u, "assistant": a, "source": "handcrafted-es"})
+                write_sft_doc(u, a, "handcrafted-es", "es", allow_val=False)
             if profile == "v2":
                 for u, a in DEFAULT_CASUAL_ANCHORS_ES:
-                    write_doc(f"<|user|>\n{u}\n<|assistant|>\n{a}\n<|end|>", "es")
-                    sft_pairs.append({"user": u, "assistant": a, "source": "casual-anchors-es"})
+                    write_sft_doc(u, a, "casual-anchors-es", "es", allow_val=False)
 
         if custom_jsonl and os.path.exists(custom_jsonl):
             with open(custom_jsonl, "r", encoding="utf-8") as cf:
@@ -306,8 +437,7 @@ def build_datasets(
                     a = (obj.get("assistant") or "").strip()
                     if u and a:
                         for _ in range(10):
-                            write_doc(f"<|user|>\n{u}\n<|assistant|>\n{a}\n<|end|>", "es")
-                            sft_pairs.append({"user": u, "assistant": a, "source": "custom"})
+                            write_sft_doc(u, a, "custom", "es", allow_val=False)
 
     random.Random(42).shuffle(sft_pairs)
     with open(sft_path, "w", encoding="utf-8") as sf:
@@ -317,43 +447,32 @@ def build_datasets(
     tok = train_bpe_tokenizer([tok_es_path, tok_code_path], tok_path, vocab_size=vocab_size)
     eos_id = tok.token_to_id("<|eos|>")
 
-    total_tokens = 0
-    buf: List[str] = []
-    with open(raw_path, "r", encoding="utf-8") as f_in, open(bin_path, "wb") as f_out:
-        cur: List[str] = []
-        for line in f_in:
-            if line == "<|eos|>\n":
-                doc = "".join(cur).strip()
-                cur = []
-                if doc:
-                    buf.append(doc)
-                if len(buf) >= 2048:
-                    ids_flat = []
-                    for enc in tok.encode_batch(buf):
-                        ids_flat.extend(enc.ids)
-                        ids_flat.append(eos_id)
-                    np.asarray(ids_flat, dtype=np.uint16).tofile(f_out)
-                    total_tokens += len(ids_flat)
-                    buf = []
-            else:
-                cur.append(line)
-        if cur:
-            doc = "".join(cur).strip()
-            if doc:
-                buf.append(doc)
-        if buf:
-            ids_flat = []
-            for enc in tok.encode_batch(buf):
-                ids_flat.extend(enc.ids)
-                ids_flat.append(eos_id)
-            np.asarray(ids_flat, dtype=np.uint16).tofile(f_out)
-            total_tokens += len(ids_flat)
+    total_tokens, _, _ = _encode_eos_file(raw_path, tok, bin_path, eos_id)
+    val_summary = ""
+    if val_docs > 0 and os.path.isfile(val_raw_path):
+        meta = tokenize_heldout_file(
+            val_raw_path,
+            tok,
+            val_bin_path,
+            val_meta_path,
+            val_es_bytes=val_es_bytes,
+            val_code_bytes=val_code_bytes,
+            val_docs=val_docs,
+            vocab_size=vocab_size,
+            profile=profile,
+        )
+        val_summary = f" | held-out {meta['val_tokens']:,} tokens ({meta['val_docs']} docs -> {val_bin_path})"
+    elif os.path.exists(val_raw_path):
+        os.remove(val_raw_path)
 
     for tmp in (raw_path, tok_es_path, tok_code_path):
         if os.path.exists(tmp):
             os.remove(tmp)
 
-    print(f">>> Dataset listo: {total_tokens:,} tokens ({bin_path}) | {len(sft_pairs):,} SFT ({sft_path})", flush=True)
+    print(
+        f">>> Dataset listo: {total_tokens:,} tokens ({bin_path}) | {len(sft_pairs):,} SFT ({sft_path}){val_summary}",
+        flush=True,
+    )
 
 
 def main(argv=None):
@@ -368,8 +487,21 @@ def main(argv=None):
         default="v1",
         help="Perfil de fuentes (v1 clásico o v2 con FineWeb-2 spa_Latn, UltraChat/SmolTalk ES, OASST1/2 y chat casual).",
     )
+    parser.add_argument(
+        "--val_mb",
+        type=float,
+        default=2.0,
+        help="MB reservados como split held-out (val_tokens.bin + val_heldout.txt; 0 = desactivar).",
+    )
     args, _ = parser.parse_known_args(argv)
-    build_datasets(args.work_dir, args.wiki_mb, args.vocab_size, args.custom_jsonl, profile=args.profile)
+    build_datasets(
+        args.work_dir,
+        args.wiki_mb,
+        args.vocab_size,
+        args.custom_jsonl,
+        profile=args.profile,
+        val_mb=args.val_mb,
+    )
 
 
 if __name__ == "__main__":
