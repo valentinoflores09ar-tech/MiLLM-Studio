@@ -125,7 +125,7 @@ MiLLM-Studio/
 ├── tools/
 │   └── verify_gguf_parity.py     # Verificación de paridad NumPy vs GGUF / llama.cpp
 ├── legacy/                       # Código histórico archivado (no importado)
-├── training_scripts/             # 24 recetas de entrenamiento (ver training_scripts/README.md)
+├── training_scripts/             # 40 recetas de entrenamiento (ver training_scripts/README.md)
 ├── start_chat.bat                # Lanzador Windows chat terminal (--mode auto)
 ├── start_web_ui.bat              # Lanzador Windows Web UI local
 ├── start_chat.sh                 # Lanzador Linux/macOS/WSL chat terminal (LF)

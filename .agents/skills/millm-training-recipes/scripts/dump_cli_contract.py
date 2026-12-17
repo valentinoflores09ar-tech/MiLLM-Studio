@@ -33,6 +33,7 @@ SUBCOMMANDS = [
     "reason",
     "merge",
     "export-gguf",
+    "export-safetensors",
     "eval",
     "watch",
     "chat",

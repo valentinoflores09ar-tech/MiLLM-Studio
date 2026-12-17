@@ -201,10 +201,10 @@ def validate_command(cmd_tokens, repo, cache):
             errors.append("[merge] falta --ckpts")
         if method == "slerp" and len(ckpts) != 2:
             errors.append(f"[merge] slerp exige exactamente 2 --ckpts (recibidos {len(ckpts)})")
-        if method == "task_arithmetic":
+        if method in ("task_arithmetic", "ties", "dare_ties"):
             base = values_after(tokens, "--base")
             if not base or not base[0]:
-                errors.append("[merge] task_arithmetic requiere --base")
+                errors.append(f"[merge] {method} requiere --base")
             scales = values_after(tokens, "--scales")
             if scales is not None and len(scales) != len(ckpts):
                 errors.append(

@@ -30,6 +30,7 @@ modulo correspondiente en `millm_studio/` y `references/fusion-y-eval.md`.
 | `reason` | `--work_dir` `--base_ckpt` `--out_name` `--data` `--steps` `--batch_size` `--grad_accum` `--lr` `--think_weight` `--dtype` `--grad_checkpoint` `--compile` `--chunk_mb` |
 | `merge` | `--method` `--ckpts` `--out` `--base` `--weights` `--scales` `--t` `--density` `--drop_rate` `--seed` `--chunk_mb` |
 | `export-gguf` | `--ckpt` `--tokenizer` `--out` `--quant` `--name` `--modelfile` `--chunk_mb` |
+| `export-safetensors` | `--ckpt` `--out` `--dtype` |
 | `eval` | `--mode` `--session` `--remote_dir` `--model_dir` `--ckpts` `--out_md` `--out_json` `--golden` `--rubric_file` `--val_bin` `--val_meta` `--val_text` `--val_seq_len` `--val_max_blocks` `--verifier_timeout` `--temperature` `--top_p` `--max_new_tokens` `--repetition_penalty` `--int8` `--prompts` `--out-md` `--out-json` |
 | `watch` | `--log` `--follow` `--interval` `--title` |
 | `chat` | `--mode` `--session` `--remote_dir` `--model_dir` `--ckpt` `--int8` `--temperature` `--top_p` `--max_new_tokens` `--no-think` `--force-think` `--debug` |
@@ -439,6 +440,22 @@ options:
                         apuntando al .gguf.
   --chunk_mb CHUNK_MB   Tamaño máximo en MB por fragmento .partN del .gguf (0
                         = sin dividir).
+```
+
+## `millm_studio export-safetensors --help`
+
+```text
+usage: __main__.py [-h] --ckpt CKPT --out OUT [--dtype {f16,f32,bf16,keep}]
+
+Exporta checkpoints .pt de MiLLM a formato seguro .safetensors (sin PyTorch).
+
+options:
+  -h, --help            show this help message and exit
+  --ckpt CKPT           Ruta al checkpoint .pt de entrada.
+  --out OUT             Ruta de salida .safetensors.
+  --dtype {f16,f32,bf16,keep}
+                        Precisión de tensores flotantes de salida (default:
+                        f16).
 ```
 
 ## `millm_studio eval --help`
