@@ -120,13 +120,41 @@ Hoja de ruta de ingeniería seria para competir técnicamente en arquitectura, d
 3. **Empaquetado Setup Windows `.exe` + Portal Web (`MiLLM-Web`):**
    - Instalador oficial compilado desde GitHub Releases (`rust-release.yml`) con botón directo de descarga en `MiLLM-Web`, catálogo transparente de **Herramientas del Usuario en `.exe`** vs **Herramientas del Modelo**, APIs BYOK, GPU Cloud Autónoma y trazabilidad científica de métricas (`metrics.jsonl` + `release_gate.json`).
 
-### Próximos pasos para retomar a la noche
+---
 
-- Cerrar confirmación sobre qué archivo `.md` de referencia adoptar desde GitHub y limpiar archivos `.md` redundantes en la raíz de `MiLLM-Studio`.
-- Hacer `git push` limpio a GitHub (`main`, 0 binarios) para compilar `millm.exe` (portable + AVX2) y `millm-tokenizer.exe` en GitHub Actions.
-- Conectar `MiLLM-ES v2` (`88M Q4_K_M`) con `MiLLM-Web` (`llama-server :8081`) para probar diálogo real y juntar pares DPO propios.
-- Elegir próxima corrida pesada en Colab Pro / A100: **Fase 3 (`250M` Chinchilla)** o **Fase 4 (`SparseMoE` + `YaRN 16K`)**.
-- Empezar implementación de **`v2.1`** sobre `crates/millm-studio/` (Onboarding 60s, Modo 4 GB y Copiloto BYOK).
+## Fase 7 (Propuesta) — Fábrica de Datos Limpios y Destilación Verificada (*Data Factory*) 🧪 PROPUESTA
+
+La mayor diferencia entre un modelo chico que repita muletillas y un `250M–300M` que converse con fluidez está en los datos:
+
+1. **Deduplicación global (`MinHash / LSH`) + filtrado de naturalidad ES:** eliminar respuestas robóticas repetitivas (como anclas duplicadas que monopolizan preguntas simples) antes de tokenizar.
+2. **SFT en `1` sola época con alta variedad multi-turno:** enseñar al modelo a **hablar y hacer preguntas básicas de seguimiento**, aclaraciones y repreguntas naturales en español sin sobreajustar frases plantilla.
+3. **Destilación sintética verificada:** generación de pares pregunta/respuesta, lógica y código verificados automáticamente con sandbox AST y rúbricas estrictas antes de entrar al corpus.
+
+---
+
+## Fase 8 (Propuesta) — Benchmark Público (`MiLLM-Bench ES`), Despliegue Cloud y Comunidad 🌐 PROPUESTA
+
+Publicar el proyecto para que cualquier persona (y docentes) prueben el modelo en vivo sin depender de tu PC de 4 GB:
+
+1. **Frontend en Cloudflare Pages / GitHub Pages:** subir `MiLLM-Web` gratis con HTTPS (botón de descarga de `millm.exe`, Chat Studio, Arena A vs B y MiLLM Lab).
+2. **Inferencia pública 24/7 en Hugging Face Spaces (CPU):** contenedor Docker liviano con `llama-server` exponiendo `/v1/chat/completions` para el modelo GGUF.
+3. **Proxy de seguridad (Cloudflare Worker):** validación real de JWT de Google Sign-In, rate limiting por usuario y almacenamiento seguro opt-in de votos para DPO continuo.
+4. **`MiLLM-Bench ES` (100+ casos):** evaluación pública estandarizada de conversación cotidiana, seguimiento de tema, comprensión de preguntas básicas y tasa de alucinación para comparar cada versión (`53M` → `88M` → `300M` → `MoE`).
+
+---
+
+## Plan de Retome (Cuando la cuota de Antigravity vuelva al 100 %)
+
+1. **Inventario y separación limpia de los 3 modelos locales actuales (no mezclar pesos viejos en el nuevo entrenamiento):**
+   - **Activo principal hoy (`MiLLM-ES v2`, `88M`):** `C:\Users\valen\.gemini\antigravity\scratch\mi-llm-es-v2-chat\` (`millm-es-v2-88m-q8_0.gguf` `100.25 MB`, `q4_k_m` `58.93 MB`, `.safetensors` `163.55 MB`) — mejor métrica actual (`val_bpb = 1.1348`, `9/20` golden, `4/7` código AST, ~`2 tok/s` local).
+   - **Histórico para archivo / comparación en Arena (`MiLLM-Pro 53M`):** `C:\Users\valen\.gemini\antigravity\scratch\mi-llm-pro-53m\` (`1,855.7 MB`). Se puede archivar aparte o comparar en Arena A vs B.
+   - **Referencia externa (`MiniMind`):** `C:\Users\valen\.gemini\antigravity\scratch\minimind-modelo-entrenado\` (`64 MB`). Referencia aislada, no mezclar en checkpoints propios.
+2. **Entrenamiento 100 % desde cero de `MiLLM-ES v3` (`~250M–300M` parámetros) en `NVIDIA A100` (o `H100` en cloud):**
+   - *(Nota hardware: en Colab Pro la GPU tope de gama es **`A100`** — o **`H100`** en proveedores cloud como Modal/RunPod — no `T100`.)*
+   - Arrancar **desde 0** (`~250M–300M` parámetros, vocabulario BPE propio `32K` o `16K` medido por `val_bpb`, contexto `2048`), entrenado sobre **`2B–4B+` tokens limpios** en tramos con respaldo en Google Drive + disco local para que aprenda español fluido, preguntas básicas y conversación estable sin cambiar de tema.
+   - Post-entrenamiento: **`1` época de SFT** multi-turno variado (aprendiendo a preguntar y repreguntar con naturalidad) + **DPO** curado.
+3. **Integrar el logo creado por Valentino:** incorporarlo en `MiLLM-Web` (cabecera + favicon), en `millm.exe` (`.ico`) y en `README.md`.
+4. **Publicación inicial:** hacer `git push` limpio de `MiLLM-Studio` a GitHub (compila `millm.exe` y `millm-tokenizer.exe` en GitHub Releases), subir `MiLLM-Web` a **Cloudflare Pages** / **GitHub Pages**, y levantar el **Hugging Face Space** para pruebas públicas.
 
 ---
 
