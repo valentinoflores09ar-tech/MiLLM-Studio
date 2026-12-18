@@ -1,9 +1,11 @@
 """Soporte de razonamiento visible (<think>...</think>) e inspector de probabilidades por token."""
 
+import ctypes
 import json
 import os
 import re
-from typing import Any, Dict, List, Sequence, Tuple
+import sys
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 _CLOSED_TAG_RE = re.compile(
     r"<(?:think|razonar)>\s*(.*?)\s*</(?:think|razonar)>",
@@ -43,11 +45,42 @@ def split_reasoning(text: str) -> Tuple[str, str]:
     return thinking, answer
 
 
+def _supports_ansi() -> bool:
+    """Detecta si stdout soporta escapes ANSI (habilita VT en Windows cuando aplica)."""
+    if os.environ.get("NO_COLOR"):
+        return False
+
+    isatty_fn = getattr(sys.stdout, "isatty", None)
+    if not callable(isatty_fn) or not isatty_fn():
+        return False
+
+    if os.name == "nt":
+        enable_vt = 0x0004
+        std_output_handle = -11
+        try:
+            windll = getattr(ctypes, "windll", None)
+            kernel32 = getattr(windll, "kernel32", None)
+            if kernel32 is not None:
+                handle = kernel32.GetStdHandle(std_output_handle)
+                if handle not in (None, 0, -1, 0xFFFFFFFFFFFFFFFF):
+                    mode = ctypes.c_uint32(0)
+                    if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+                        if mode.value & enable_vt:
+                            return True
+                        if kernel32.SetConsoleMode(handle, mode.value | enable_vt):
+                            return True
+        except Exception:
+            pass
+        return bool(os.environ.get("WT_SESSION") or os.environ.get("TERM_PROGRAM"))
+
+    return os.environ.get("TERM", "") != "dumb"
+
+
 def format_reasoning_display(
     thinking: str,
     answer: str,
     show_thinking: bool = True,
-    use_ansi: bool = True,
+    use_ansi: Optional[bool] = None,
 ) -> str:
     """Formatea el bloque de pensamiento opcional junto con la respuesta final."""
     clean_think = thinking.strip()
@@ -55,6 +88,9 @@ def format_reasoning_display(
 
     if not show_thinking or not clean_think:
         return clean_answer
+
+    if use_ansi is None:
+        use_ansi = _supports_ansi()
 
     dim_cyan = "\033[2;36m" if use_ansi else ""
     reset = "\033[0m" if use_ansi else ""

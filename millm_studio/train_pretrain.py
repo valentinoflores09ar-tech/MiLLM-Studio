@@ -124,6 +124,10 @@ def run_pretrain(args):
         use_qk_norm=bool(args.use_qk_norm),
         z_loss_weight=args.z_loss,
         rope_scaling_factor=float(getattr(args, "rope_scaling_factor", 1.0)),
+        num_experts=int(getattr(args, "num_experts", 0)),
+        num_experts_per_tok=int(getattr(args, "num_experts_per_tok", 2)),
+        moe_aux_loss_weight=float(getattr(args, "moe_aux_loss_weight", 0.01)),
+        rope_scaling_type=str(getattr(args, "rope_scaling_type", "linear")),
     )
     raw_model = MiLLM(cfg).to(device)
     raw_model.gradient_checkpointing = bool(getattr(args, "grad_checkpoint", False))
@@ -389,7 +393,31 @@ def main(argv=None):
         "--rope_scaling_factor",
         type=float,
         default=1.0,
-        help="Factor de escalado lineal de RoPE para contexto largo (>= 1.0).",
+        help="Factor de escalado de RoPE para contexto largo (>= 1.0).",
+    )
+    parser.add_argument(
+        "--rope_scaling_type",
+        choices=["linear", "yarn"],
+        default="linear",
+        help="Tipo de escalado RoPE para contexto largo ('linear' o 'yarn').",
+    )
+    parser.add_argument(
+        "--num_experts",
+        type=int,
+        default=0,
+        help="Cantidad de expertos en SparseMoE por bloque (0 = MLP SwiGLU denso).",
+    )
+    parser.add_argument(
+        "--num_experts_per_tok",
+        type=int,
+        default=2,
+        help="Top-k expertos activos por token cuando --num_experts > 0 (default 2).",
+    )
+    parser.add_argument(
+        "--moe_aux_loss_weight",
+        type=float,
+        default=0.01,
+        help="Peso de la perdida auxiliar Switch de balance de carga MoE (default 0.01).",
     )
     parser.add_argument(
         "--chunk_mb",

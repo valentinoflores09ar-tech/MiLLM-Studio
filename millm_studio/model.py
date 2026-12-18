@@ -1,4 +1,4 @@
-"""Arquitectura MiLLM v1/v2 en PyTorch puro: GQA, RoPE, SwiGLU, RMSNorm, QK-Norm y z-Loss."""
+"""Arquitectura MiLLM v1/v2/v3 en PyTorch puro: GQA, RoPE/YaRN, SwiGLU/SparseMoE, RMSNorm, QK-Norm y z-Loss."""
 
 from dataclasses import asdict, dataclass, fields
 import math
@@ -23,6 +23,10 @@ class MiLLMConfig:
     use_qk_norm: bool = True
     z_loss_weight: float = 1e-4
     rope_scaling_factor: float = 1.0
+    num_experts: int = 0
+    num_experts_per_tok: int = 2
+    moe_aux_loss_weight: float = 0.01
+    rope_scaling_type: str = "linear"
 
     def __post_init__(self) -> None:
         int_fields = (
@@ -61,6 +65,31 @@ class MiLLMConfig:
             or float(self.rope_scaling_factor) < 1.0
         ):
             raise ValueError("MiLLMConfig.rope_scaling_factor debe ser finito y >= 1.0.")
+        if isinstance(self.num_experts, bool) or not isinstance(self.num_experts, int) or self.num_experts < 0:
+            raise ValueError(f"MiLLMConfig.num_experts debe ser un entero >= 0, recibido {self.num_experts!r}.")
+        if (
+            isinstance(self.num_experts_per_tok, bool)
+            or not isinstance(self.num_experts_per_tok, int)
+            or self.num_experts_per_tok < 1
+        ):
+            raise ValueError(
+                f"MiLLMConfig.num_experts_per_tok debe ser un entero >= 1, recibido {self.num_experts_per_tok!r}."
+            )
+        if self.num_experts > 0 and self.num_experts_per_tok > self.num_experts:
+            raise ValueError(
+                f"MiLLMConfig.num_experts_per_tok ({self.num_experts_per_tok}) "
+                f"no puede superar a num_experts ({self.num_experts})."
+            )
+        if (
+            isinstance(self.moe_aux_loss_weight, bool)
+            or not math.isfinite(float(self.moe_aux_loss_weight))
+            or float(self.moe_aux_loss_weight) < 0.0
+        ):
+            raise ValueError("MiLLMConfig.moe_aux_loss_weight debe ser finito y >= 0.0.")
+        if self.rope_scaling_type not in ("linear", "yarn"):
+            raise ValueError(
+                f"MiLLMConfig.rope_scaling_type debe ser 'linear' o 'yarn', recibido {self.rope_scaling_type!r}."
+            )
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -82,13 +111,43 @@ def precompute_rope(
     max_seq_len: int,
     theta: float = 10000.0,
     scaling_factor: float = 1.0,
+    scaling_type: str = "linear",
+    original_max_position_embeddings: Optional[int] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     if isinstance(scaling_factor, bool) or not math.isfinite(float(scaling_factor)) or float(scaling_factor) < 1.0:
         raise ValueError(f"scaling_factor debe ser finito y >= 1.0, recibido {scaling_factor!r}.")
+    if scaling_type not in ("linear", "yarn"):
+        raise ValueError(f"scaling_type debe ser 'linear' o 'yarn', recibido {scaling_type!r}.")
+    if original_max_position_embeddings is not None:
+        if (
+            isinstance(original_max_position_embeddings, bool)
+            or not isinstance(original_max_position_embeddings, int)
+            or original_max_position_embeddings <= 0
+        ):
+            raise ValueError(
+                f"original_max_position_embeddings debe ser un entero positivo, recibido {original_max_position_embeddings!r}."
+            )
+
     inv_freq = 1.0 / (theta ** (torch.arange(0, dim, 2, dtype=torch.float32) / dim))
     t = torch.arange(max_seq_len, dtype=torch.float32)
-    if float(scaling_factor) > 1.0:
-        t = t / float(scaling_factor)
+    scale = float(scaling_factor)
+    if scaling_type == "yarn" and scale > 1.0:
+        orig_ctx = (
+            float(original_max_position_embeddings)
+            if original_max_position_embeddings is not None
+            else max(1.0, float(max_seq_len) / scale)
+        )
+        beta_fast, beta_slow = 32.0, 1.0
+        wavelen = (2.0 * math.pi) / inv_freq
+        smooth = torch.clamp((orig_ctx / wavelen - beta_slow) / (beta_fast - beta_slow), min=0.0, max=1.0)
+        inv_freq = (1.0 - smooth) * (inv_freq / scale) + smooth * inv_freq
+        mscale = 0.1 * math.log(scale) + 1.0
+        freqs = torch.outer(t, inv_freq)
+        emb = torch.cat((freqs, freqs), dim=-1)
+        return emb.cos() * mscale, emb.sin() * mscale
+
+    if scale > 1.0:
+        t = t / scale
     freqs = torch.outer(t, inv_freq)
     emb = torch.cat((freqs, freqs), dim=-1)
     return emb.cos(), emb.sin()
@@ -182,13 +241,54 @@ class SwiGLUMLP(nn.Module):
         return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
 
 
+class SparseMoE(nn.Module):
+    """Mixture-of-Experts disperso top-k sobre expertos SwiGLU con balance Switch-style."""
+
+    def __init__(self, cfg: MiLLMConfig):
+        super().__init__()
+        if cfg.num_experts <= 0:
+            raise ValueError("SparseMoE requiere cfg.num_experts > 0.")
+        self.num_experts = cfg.num_experts
+        self.num_experts_per_tok = cfg.num_experts_per_tok
+        self.gate = nn.Linear(cfg.hidden_size, cfg.num_experts, bias=False)
+        self.experts = nn.ModuleList([SwiGLUMLP(cfg) for _ in range(cfg.num_experts)])
+        self.last_aux_loss: Optional[torch.Tensor] = None
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        bsz, seq_len, hidden = x.shape
+        flat_x = x.reshape(-1, hidden)
+        if flat_x.numel() == 0:
+            self.last_aux_loss = flat_x.sum() * 0.0
+            return x
+
+        router_logits = self.gate(flat_x)
+        router_probs = F.softmax(router_logits.float(), dim=-1)
+        topk_logits, topk_idx = torch.topk(router_logits, k=self.num_experts_per_tok, dim=-1)
+        topk_weights = F.softmax(topk_logits.float(), dim=-1)
+
+        frac_tokens = F.one_hot(topk_idx, num_classes=self.num_experts).float().mean(dim=(0, 1))
+        mean_prob = router_probs.mean(dim=0)
+        self.last_aux_loss = self.num_experts * torch.sum(frac_tokens * mean_prob)
+
+        out = torch.zeros(flat_x.shape, dtype=torch.float32, device=flat_x.device)
+        for expert_idx, expert in enumerate(self.experts):
+            token_mask = topk_idx == expert_idx
+            if not token_mask.any():
+                continue
+            tok_pos, slot_pos = torch.nonzero(token_mask, as_tuple=True)
+            expert_out = expert(flat_x[tok_pos])
+            w = topk_weights[tok_pos, slot_pos].unsqueeze(-1)
+            out.index_add_(0, tok_pos, expert_out.float() * w)
+        return out.to(x.dtype).view(bsz, seq_len, hidden)
+
+
 class DecoderBlock(nn.Module):
     def __init__(self, cfg: MiLLMConfig):
         super().__init__()
         self.input_norm = RMSNorm(cfg.hidden_size, cfg.rms_norm_eps)
         self.attn = GQAAttention(cfg)
         self.post_attn_norm = RMSNorm(cfg.hidden_size, cfg.rms_norm_eps)
-        self.mlp = SwiGLUMLP(cfg)
+        self.mlp: nn.Module = SparseMoE(cfg) if cfg.num_experts > 0 else SwiGLUMLP(cfg)
 
     def forward(
         self,
@@ -221,9 +321,11 @@ class MiLLM(nn.Module):
             cfg.max_position_embeddings,
             cfg.rope_theta,
             cfg.rope_scaling_factor,
+            scaling_type=cfg.rope_scaling_type,
         )
         self.register_buffer("rope_cos", cos, persistent=False)
         self.register_buffer("rope_sin", sin, persistent=False)
+        self.last_aux_loss: Optional[torch.Tensor] = None
 
         self._init_weights()
 
@@ -244,8 +346,9 @@ class MiLLM(nn.Module):
         max_position_embeddings: Optional[int] = None,
         rope_theta: Optional[float] = None,
         rope_scaling_factor: Optional[float] = None,
+        rope_scaling_type: Optional[str] = None,
     ) -> Tuple["MiLLM", MiLLMConfig]:
-        """Carga checkpoints tanto v1 (sin qk_norm) como v2 (con qk_norm y z_loss)."""
+        """Carga checkpoints v1 (sin qk_norm), v2 (denso) y v3 (SparseMoE / YaRN)."""
         ckpt = torch.load(path, map_location="cpu", weights_only=True)
         raw_cfg = dict(ckpt.get("config", {}))
         if "use_qk_norm" not in raw_cfg:
@@ -257,6 +360,8 @@ class MiLLM(nn.Module):
             raw_cfg["rope_theta"] = float(rope_theta)
         if rope_scaling_factor is not None:
             raw_cfg["rope_scaling_factor"] = float(rope_scaling_factor)
+        if rope_scaling_type is not None:
+            raw_cfg["rope_scaling_type"] = str(rope_scaling_type)
         valid_fields = {f.name for f in fields(MiLLMConfig)}
         filtered = {k: v for k, v in raw_cfg.items() if k in valid_fields}
         cfg = MiLLMConfig(**filtered)
@@ -310,26 +415,54 @@ class MiLLM(nn.Module):
     ):
         x = self.embed_tokens(input_ids)
         new_kvs: Optional[List[Tuple[torch.Tensor, torch.Tensor]]] = [] if use_cache else None
+        aux_losses: List[torch.Tensor] = []
 
         for idx, layer in enumerate(self.layers):
             past_kv = past_key_values[idx] if past_key_values is not None else None
             if self.gradient_checkpointing and self.training and not use_cache:
-                x, kv = torch.utils.checkpoint.checkpoint(
-                    layer, x, self.rope_cos, self.rope_sin, None, False, use_reentrant=False
-                )
+                if self.cfg.num_experts > 0:
+                    def _ckpt_moe(hidden_in, cos, sin, _layer=layer):
+                        out_h, _ = _layer(hidden_in, cos, sin, past_kv=None, use_cache=False)
+                        aux = getattr(_layer.mlp, "last_aux_loss", None)
+                        if aux is None:
+                            aux = out_h.sum() * 0.0
+                        return out_h, aux
+
+                    x, aux_val = torch.utils.checkpoint.checkpoint(
+                        _ckpt_moe, x, self.rope_cos, self.rope_sin, use_reentrant=False
+                    )
+                    kv = None
+                    aux_losses.append(aux_val)
+                else:
+                    x, kv = torch.utils.checkpoint.checkpoint(
+                        layer, x, self.rope_cos, self.rope_sin, None, False, use_reentrant=False
+                    )
             else:
                 x, kv = layer(x, self.rope_cos, self.rope_sin, past_kv=past_kv, use_cache=use_cache)
+                if self.cfg.num_experts > 0:
+                    aux_val = getattr(layer.mlp, "last_aux_loss", None)
+                    if aux_val is not None:
+                        aux_losses.append(aux_val)
             if use_cache and new_kvs is not None and kv is not None:
                 new_kvs.append(kv)
 
         x = self.norm(x)
         logits = self.lm_head(x)
 
+        if aux_losses:
+            mean_aux_loss = torch.stack(aux_losses).mean()
+            self.last_aux_loss = mean_aux_loss.detach()
+        else:
+            mean_aux_loss = None
+            self.last_aux_loss = None
+
         loss = None
         if labels is not None:
             loss = self._compute_chunked_ce_and_z_loss(
                 logits, labels, self.cfg.z_loss_weight, chunk_size=512
             )
+            if mean_aux_loss is not None and self.cfg.moe_aux_loss_weight > 0.0:
+                loss = loss + self.cfg.moe_aux_loss_weight * mean_aux_loss
         return logits, loss, new_kvs
 
     @torch.no_grad()

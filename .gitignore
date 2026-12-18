@@ -33,5 +33,7 @@ venv/
 *.log
 *.tmp
 .env
+.millm_keys.json
+target/
 .DS_Store
 Thumbs.db

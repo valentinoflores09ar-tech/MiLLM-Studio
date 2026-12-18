@@ -1,0 +1,86 @@
+name: Rust Core CI & Release (v2.0)
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "crates/**"
+      - ".github/workflows/rust-release.yml"
+  pull_request:
+    paths:
+      - "crates/**"
+      - ".github/workflows/rust-release.yml"
+  workflow_dispatch:
+
+jobs:
+  test-and-lint:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crates
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  build-windows:
+    needs: test-and-lint
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: crates
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates
+      - name: Build portable Windows binaries (no AVX2 required)
+        shell: pwsh
+        run: |
+          cargo build --release --workspace
+          Copy-Item target/release/millm.exe target/millm-windows-x64-portable.exe
+          Copy-Item target/release/millm-tokenizer.exe target/millm-tokenizer-windows-x64-portable.exe
+      - name: Build AVX2 optimized Windows binaries
+        shell: pwsh
+        env:
+          RUSTFLAGS: "-C target-feature=+avx2,+fma"
+        run: |
+          cargo build --release --workspace
+          Copy-Item target/release/millm.exe target/millm-windows-x64-avx2.exe
+          Copy-Item target/release/millm-tokenizer.exe target/millm-tokenizer-windows-x64-avx2.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: millm-windows-x64
+          path: |
+            crates/target/millm-windows-x64-portable.exe
+            crates/target/millm-windows-x64-avx2.exe
+            crates/target/millm-tokenizer-windows-x64-portable.exe
+            crates/target/millm-tokenizer-windows-x64-avx2.exe
+
+  build-linux:
+    needs: test-and-lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crates
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates
+      - run: cargo build --release --workspace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: millm-linux-x64
+          path: |
+            crates/target/release/millm
+            crates/target/release/millm-tokenizer

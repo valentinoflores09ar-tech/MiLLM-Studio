@@ -1,14 +1,23 @@
+import ctypes
 import importlib.util
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
-from millm_studio.chat_cli import ChatSettings, format_conversation_prompt, handle_slash_command
+from millm_studio.chat_cli import (
+    ChatSettings,
+    ThinkingStreamFilter,
+    format_conversation_prompt,
+    handle_slash_command,
+)
 from millm_studio.grpo_tasks import EVAL_TASKS
 from millm_studio.reasoning import (
+    _supports_ansi,
     build_reasoning_dataset,
     format_reasoning_display,
     format_token_trace,
@@ -50,6 +59,118 @@ class TestReasoningParserAndFormatting(unittest.TestCase):
 
         hidden = format_reasoning_display("Secreto", "Solo respuesta", show_thinking=False, use_ansi=True)
         self.assertEqual(hidden, "Solo respuesta")
+
+    def test_supports_ansi_no_color_windows_vt_and_posix(self):
+        fake_tty = types.SimpleNamespace(isatty=lambda: True)
+        fake_notty = types.SimpleNamespace(isatty=lambda: False)
+
+        with mock.patch.dict(os.environ, {"NO_COLOR": "1"}, clear=False), mock.patch.object(sys, "stdout", fake_tty):
+            self.assertFalse(_supports_ansi())
+
+        env_clean = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "WT_SESSION", "TERM_PROGRAM", "TERM")}
+        with mock.patch.dict(os.environ, env_clean, clear=True), mock.patch.object(sys, "stdout", fake_notty):
+            self.assertFalse(_supports_ansi())
+
+        # POSIX: tty + TERM != dumb
+        with mock.patch.dict(os.environ, {**env_clean, "TERM": "xterm-256color"}, clear=True), \
+             mock.patch.object(os, "name", "posix"), \
+             mock.patch.object(sys, "stdout", fake_tty):
+            self.assertTrue(_supports_ansi())
+
+        with mock.patch.dict(os.environ, {**env_clean, "TERM": "dumb"}, clear=True), \
+             mock.patch.object(os, "name", "posix"), \
+             mock.patch.object(sys, "stdout", fake_tty):
+            self.assertFalse(_supports_ansi())
+
+        # Windows: modo VT ya activo -> True
+        set_calls = []
+
+        class FakeKernel32AlreadyVT:
+            def GetStdHandle(self, _h):
+                return 123
+
+            def GetConsoleMode(self, _h, mode_ptr):
+                mode_ptr._obj.value = 0x0007
+                return 1
+
+            def SetConsoleMode(self, _h, mode_val):
+                set_calls.append(mode_val)
+                return 1
+
+        with mock.patch.dict(os.environ, env_clean, clear=True), \
+             mock.patch.object(os, "name", "nt"), \
+             mock.patch.object(sys, "stdout", fake_tty), \
+             mock.patch.object(ctypes, "windll", types.SimpleNamespace(kernel32=FakeKernel32AlreadyVT()), create=True):
+            self.assertTrue(_supports_ansi())
+            self.assertEqual(set_calls, [])
+
+        # Windows: habilita 0x0004 via SetConsoleMode -> True
+        class FakeKernel32EnableVT:
+            def GetStdHandle(self, _h):
+                return 123
+
+            def GetConsoleMode(self, _h, mode_ptr):
+                mode_ptr._obj.value = 0x0001
+                return 1
+
+            def SetConsoleMode(self, _h, mode_val):
+                set_calls.append(mode_val)
+                return 1
+
+        with mock.patch.dict(os.environ, env_clean, clear=True), \
+             mock.patch.object(os, "name", "nt"), \
+             mock.patch.object(sys, "stdout", fake_tty), \
+             mock.patch.object(ctypes, "windll", types.SimpleNamespace(kernel32=FakeKernel32EnableVT()), create=True):
+            self.assertTrue(_supports_ansi())
+            self.assertEqual(set_calls, [0x0005])
+
+        # Windows: consola clasica sin VT ni WT_SESSION/TERM_PROGRAM -> False
+        class FakeKernel32Fail:
+            def GetStdHandle(self, _h):
+                return 123
+
+            def GetConsoleMode(self, _h, _mode_ptr):
+                return 0
+
+            def SetConsoleMode(self, _h, _mode_val):
+                return 0
+
+        with mock.patch.dict(os.environ, env_clean, clear=True), \
+             mock.patch.object(os, "name", "nt"), \
+             mock.patch.object(sys, "stdout", fake_tty), \
+             mock.patch.object(ctypes, "windll", types.SimpleNamespace(kernel32=FakeKernel32Fail()), create=True):
+            self.assertFalse(_supports_ansi())
+
+        # Windows: falla VT pero WT_SESSION presente + tty -> True
+        with mock.patch.dict(os.environ, {**env_clean, "WT_SESSION": "wt-1"}, clear=True), \
+             mock.patch.object(os, "name", "nt"), \
+             mock.patch.object(sys, "stdout", fake_tty), \
+             mock.patch.object(ctypes, "windll", types.SimpleNamespace(kernel32=FakeKernel32Fail()), create=True):
+            self.assertTrue(_supports_ansi())
+
+    def test_thinking_stream_filter_use_ansi_explicit_and_auto(self):
+        flt_plain = ThinkingStreamFilter(show_thinking=True, use_ansi=False)
+        out_plain = flt_plain.feed("<think>Paso 1</think>Respuesta") + flt_plain.finish()
+        self.assertIn("[ Pensamiento / Razonamiento ]", out_plain)
+        self.assertNotIn("\033[", out_plain)
+
+        flt_plain_unclosed = ThinkingStreamFilter(show_thinking=True, use_ansi=False)
+        out_plain_unclosed = flt_plain_unclosed.feed("<think>Inconcluso") + flt_plain_unclosed.finish()
+        self.assertIn("[ Fin del razonamiento ]", out_plain_unclosed)
+        self.assertNotIn("\033[", out_plain_unclosed)
+
+        flt_ansi = ThinkingStreamFilter(show_thinking=True, use_ansi=True)
+        out_ansi = flt_ansi.feed("<think>Paso 1</think>Respuesta") + flt_ansi.finish()
+        self.assertIn("\033[2;36m", out_ansi)
+        self.assertIn("\033[0m", out_ansi)
+
+        with mock.patch("millm_studio.reasoning._supports_ansi", return_value=False):
+            auto_plain = format_reasoning_display("Paso", "Resp", show_thinking=True, use_ansi=None)
+            self.assertNotIn("\033[", auto_plain)
+        with mock.patch("millm_studio.chat_cli._supports_ansi", return_value=False):
+            flt_auto = ThinkingStreamFilter(show_thinking=True)
+            self.assertFalse(flt_auto.use_ansi)
+            self.assertNotIn("\033[", flt_auto.feed("<think>Paso</think>Ok") + flt_auto.finish())
 
     def test_format_token_trace_and_truncation(self):
         trace = [

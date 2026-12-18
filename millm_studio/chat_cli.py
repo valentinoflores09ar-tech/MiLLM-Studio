@@ -12,7 +12,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .colab_runner import exec_code, find_colab_exe
-from .reasoning import format_reasoning_display, format_token_trace, split_reasoning
+from .reasoning import _supports_ansi, format_reasoning_display, format_token_trace, split_reasoning
 
 
 def default_local_dir() -> str:
@@ -260,8 +260,9 @@ class ThinkingStreamFilter:
     _OPEN_TAGS = ("<think>", "<razonar>")
     _CLOSE_TAGS = ("</think>", "</razonar>")
 
-    def __init__(self, show_thinking: bool = True):
+    def __init__(self, show_thinking: bool = True, use_ansi: Optional[bool] = None):
         self.show_thinking = show_thinking
+        self.use_ansi = _supports_ansi() if use_ansi is None else bool(use_ansi)
         self._buf = ""
         self._in_think = False
         self._thought_parts: List[str] = []
@@ -320,7 +321,7 @@ class ThinkingStreamFilter:
         thought = "".join(self._thought_parts).strip()
         self._thought_parts = []
         if self.show_thinking and thought:
-            block = format_reasoning_display(thought, "", show_thinking=True, use_ansi=True)
+            block = format_reasoning_display(thought, "", show_thinking=True, use_ansi=self.use_ansi)
             if block:
                 if self._any_output and self._last_char != "\n":
                     self._append_out("\n")
@@ -468,7 +469,13 @@ class ColabChatBackend:
 class NumPyChatBackend:
     """Backend offline en NumPy puro (0 MB de PyTorch) para ejecutar checkpoints .pt en CPU."""
 
-    def __init__(self, model_dir: str, ckpt_name: str = "auto", use_int8: bool = False):
+    def __init__(
+        self,
+        model_dir: str,
+        ckpt_name: str = "auto",
+        use_int8: bool = False,
+        kv_int8: bool = False,
+    ):
         try:
             from tokenizers import Tokenizer
             from .numpy_engine import NumPyMiLLM
@@ -484,11 +491,12 @@ class NumPyChatBackend:
             raise FileNotFoundError(f"No se encontró tokenizer.json en {model_dir}")
 
         self.quant = "int8" if use_int8 else "fp32"
+        self.kv_int8 = bool(kv_int8)
         self.ckpt_path = ckpt
-        self.model, self.cfg = NumPyMiLLM.from_checkpoint(ckpt, quant=self.quant)
+        self.model, self.cfg = NumPyMiLLM.from_checkpoint(ckpt, quant=self.quant, kv_int8=self.kv_int8)
         self.tok = Tokenizer.from_file(tok_path)
         self.last_trace: List[Dict[str, Any]] = []
-        self.backend_label = f"NUMPY {self.quant}"
+        self.backend_label = f"NUMPY {self.quant}" + ("+kv8" if self.kv_int8 else "")
 
     def reply(self, prompt: str, settings: ChatSettings, stream_cb=None) -> Tuple[str, int, float]:
         ids = self.tok.encode(prompt).ids
@@ -542,7 +550,13 @@ class NumPyChatBackend:
 
 
 class LocalChatBackend:
-    def __init__(self, model_dir: str, ckpt_name: str = "auto", use_int8: bool = False):
+    def __init__(
+        self,
+        model_dir: str,
+        ckpt_name: str = "auto",
+        use_int8: bool = False,
+        kv_int8: bool = False,
+    ):
         self._numpy_fallback: Optional[NumPyChatBackend] = None
         self.ckpt_path = ""
         self.backend_label = "LOCAL TORCH"
@@ -551,7 +565,9 @@ class LocalChatBackend:
             from tokenizers import Tokenizer
             from .model import MiLLM
         except ImportError:
-            self._numpy_fallback = NumPyChatBackend(model_dir, ckpt_name=ckpt_name, use_int8=use_int8)
+            self._numpy_fallback = NumPyChatBackend(
+                model_dir, ckpt_name=ckpt_name, use_int8=use_int8, kv_int8=kv_int8
+            )
             self.ckpt_path = self._numpy_fallback.ckpt_path
             self.backend_label = self._numpy_fallback.backend_label
             self.last_trace = []
@@ -663,11 +679,21 @@ def run_chat(args):
         is_local = False
         backend_desc = f"COLAB ({args.session})"
     elif chosen_mode == "numpy":
-        backend = NumPyChatBackend(args.model_dir, args.ckpt, use_int8=args.int8)
+        backend = NumPyChatBackend(
+            args.model_dir,
+            args.ckpt,
+            use_int8=args.int8,
+            kv_int8=bool(getattr(args, "kv_int8", False)),
+        )
         is_local = True
         backend_desc = f"{backend.backend_label} | {os.path.basename(backend.ckpt_path)}"
     else:
-        backend = LocalChatBackend(args.model_dir, args.ckpt, use_int8=args.int8)
+        backend = LocalChatBackend(
+            args.model_dir,
+            args.ckpt,
+            use_int8=args.int8,
+            kv_int8=bool(getattr(args, "kv_int8", False)),
+        )
         is_local = True
         backend_desc = f"{backend.backend_label} | {os.path.basename(backend.ckpt_path)}"
 
@@ -746,6 +772,7 @@ def main(argv=None):
     parser.add_argument("--model_dir", default=DEFAULT_LOCAL_DIR)
     parser.add_argument("--ckpt", default="auto")
     parser.add_argument("--int8", action="store_true", help="Cuantización dinámica int8 en CPU local")
+    parser.add_argument("--kv-int8", action="store_true", help="Cuantiza el KV-cache a int8 en inferencia NumPy")
     parser.add_argument("--temperature", type=float, default=0.45)
     parser.add_argument("--top_p", type=float, default=0.9)
     parser.add_argument("--max_new_tokens", type=int, default=160)

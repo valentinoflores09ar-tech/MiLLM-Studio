@@ -1,6 +1,6 @@
 # training_scripts — Recetas de entrenamiento MiLLM-ES 53M / 88M / 120M / 150M / 250M
 
-Carpeta con **40 scripts numerados** (`01_…` a `40_…`), un helper `_common.py` y este índice.
+Carpeta con **42 scripts numerados** (`01_…` a `42_…`), un helper `_common.py` y este índice.
 Cada script es autónomo, usa **solo stdlib** en arranque y `--dry_run` (excepto `01`, que consulta `torch`/`tokenizers`/`datasets` si están instalados) y ejecuta la CLI real:
 
 ```bash
@@ -21,7 +21,7 @@ mediante `subprocess.run([sys.executable, "-m", "millm_studio", ...], check=True
 
 ---
 
-## Tabla de los 40 scripts (por categoría)
+## Tabla de los 42 scripts (por categoría)
 
 ### 1. Preparación, Datos y Tokenizador (`01`–`04`, `22`, `25`–`27`, `33`)
 
@@ -37,7 +37,7 @@ mediante `subprocess.run([sys.executable, "-m", "millm_studio", ...], check=True
 | 27 | `27_tokenizer_bpe_custom.py` | Entrena tokenizador Byte-Level BPE propio (`--preset 8k|12k|16k|32k`) y mide compresión `bytes/token` en español y código. | Archivos UTF-8 `--inputs` (autodetecta `data/*.txt`) | `<work_dir>/tokenizer.json` + reporte compresión | 1–5 min |
 | 33 | `33_datos_preferencias_dpo_es.py` | Generador stdlib de 150 pares DPO `{"prompt","chosen","rejected"}` anti-bucles, identidad honesta, código seguro y `<think>` genuino. | Ninguna | `<work_dir>/data/dpo_preferencias_es.jsonl` | < 1 s CPU local |
 
-### 2. Pre-entrenamiento y Escalado (`05`–`06`, `21`, `28`–`31`)
+### 2. Pre-entrenamiento y Escalado (`05`–`06`, `21`, `28`–`31`, `41`–`42`)
 
 | N° | Archivo | Qué hace / entrena | Entrada / base | Salida | Costo / Notas |
 |----|---------|--------------------|----------------|--------|---------------|
@@ -48,6 +48,8 @@ mediante `subprocess.run([sys.executable, "-m", "millm_studio", ...], check=True
 | 29 | `29_pretrain_250m_es.py` | Pretrain **MiLLM-ES 250M** (`247.0M` params: `1024 / 19 / 16:4 / 2816 / 32k`, `seq=2048`, `bf16` + `--grad_checkpoint` + `--compile`). | Corpus extenso + `tokenizer.json` (`32k`) | `out/millm_pretrain_fp16.pt` + `out/metrics.jsonl` | A100 recomendado (merge `fp32` requiere 8–16 GB RAM) |
 | 30 | `30_contexto_largo_rope.py` | Extiende el contexto de `512`/`1024` a `2048+` desde `--init_from` usando `--rope_scaling_factor` (default `2.0`), `--rope_theta 100000` y LR suave (`--preset 53m|88m|120m|150m`). | Checkpoint pretrain `--init_from` + `pretrain_tokens.bin` | `out/millm_pretrain_fp16.pt` | 20–45 min (L4/A100) |
 | 31 | `31_pretrain_cooldown_wsd.py` | Fase corta de **cooldown / decay WSD** desde `--init_from` (`--lr 1.5e-4 -> 1e-5`, `--eval_every 100`) para exprimir convergencia antes de SFT (`--preset 53m|88m|120m|150m`). | Checkpoint pretrain `--init_from` | `out/millm_pretrain_fp16.pt` + `metrics.jsonl` | 15–30 min |
+| 41 | `41_pretrain_moe_compacto_es.py` | Pre-entrenamiento **SparseMoE** v3.0 (`--preset compacto|400m`, 8 expertos top-2 SwiGLU + balance Switch-style `--moe_aux_loss_weight`). | `pretrain_tokens.bin` + `tokenizer.json` | `out/millm_pretrain_fp16.pt` + `out/metrics.jsonl` | 1.5–4 h (T4/L4/A100) |
+| 42 | `42_contexto_largo_yarn_16k.py` | Extensión progresiva de contexto largo hasta **16K** (`--seq_len 16384`, `--rope_scaling_type yarn`, `--rope_scaling_factor 16.0`) desde `--init_from`. | Checkpoint pretrain `--init_from` + `pretrain_tokens.bin` | `out/millm_pretrain_fp16.pt` + `out/metrics.jsonl` | 40–120 min (L4/A100) |
 
 ### 3. Post-entrenamiento: SFT, LoRA, Especialistas, Razonamiento, GRPO y DPO (`07`–`12`, `32`, `34`–`35`)
 
@@ -95,11 +97,11 @@ mediante `subprocess.run([sys.executable, "-m", "millm_studio", ...], check=True
 
 ---
 
-## Orden recomendado `1 → 40`
+## Orden recomendado `1 → 42`
 
 1. **Entorno y datos**: `01` → `25` (perfil `v2` + held-out) o `02` (v1) → opcional `26` (currículum estrecho estilo TinyStories) / `27` (BPE custom) / `03` → `17` (smoke test).
 2. **Ablaciones rápidas (opcional antes de gastar GPU larga)**: `24` (AdamW baseline y vocabularios `8k/12k/16k` con `val_bpb`) o `13` → `14`, `15`.
-3. **Pre-entrenamiento base**: elegí tamaño según presupuesto: `05` (+ `06`) para `53.5M`, `28` (`88M`), `21` (`120M`), `23` (`150M` todo-en-uno) o `29` (`250M`). Opcional: `31` (cooldown WSD) y `30` (contexto largo RoPE `2048+`).
+3. **Pre-entrenamiento base**: elegí tamaño según presupuesto: `05` (+ `06`) para `53.5M`, `28` (`88M`), `21` (`120M`), `23` (`150M` todo-en-uno), `29` (`250M`) o `41` (`SparseMoE` compacto/400M). Opcional: `31` (cooldown WSD), `30` (contexto largo lineal `2048+`) y `42` (contexto largo YaRN `16K`).
 4. **Especialistas y alineación**: `07` (`chat` SFT, o `32` con LoRA) → `04` + `08` (`code1`) → `09` + `10` (`code2` + GRPO) → `22` + `11`/`12` (`reason` `<think>`) → `35` (`knowledge` y `writing`).
 5. **Fusión BTM**: `36` (`ties`) o `37` (`dare_ties`), o clásicas `18`/`19`/`20` (`53.5M` corre en 4 GB; `120M–250M` correr en Colab o equipo de 8–16 GB).
 6. **DPO final**: `33` (150 pares preferencias ES) → `34` (DPO sobre modelo fusionado).
@@ -149,4 +151,4 @@ Nombres planos sugeridos al descargar los `.pt` a la PC (los tokens de `18`/`19`
 - **`26`** y **`33`** son 100 % determinísticos sin internet y no filtran ejemplos de validación ni `EVAL_TASKS`.
 - **Verificación local** (Windows, PowerShell):
   - `python -B -m compileall -q millm_studio tests training_scripts tools`
-  - `python -B .agents\skills\millm-training-recipes\scripts\validate_training_scripts.py --repo .` (valida los **40** scripts `01`..`40` contra el `--help` real de la CLI; debe terminar en `exit 0`).
+  - `python -B .agents\skills\millm-training-recipes\scripts\validate_training_scripts.py --repo .` (valida los **42** scripts `01`..`42` contra el `--help` real de la CLI; debe terminar en `exit 0`).

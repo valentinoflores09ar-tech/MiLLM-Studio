@@ -362,13 +362,43 @@ def _precompute_rope(
     max_seq_len: int,
     theta: float,
     scaling_factor: float = 1.0,
+    scaling_type: str = "linear",
+    original_max_position_embeddings: Optional[int] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     if isinstance(scaling_factor, bool) or not math.isfinite(float(scaling_factor)) or float(scaling_factor) < 1.0:
         raise ValueError(f"rope_scaling_factor debe ser finito y >= 1.0, recibido {scaling_factor!r}.")
+    if scaling_type not in ("linear", "yarn"):
+        raise ValueError(f"rope_scaling_type debe ser 'linear' o 'yarn', recibido {scaling_type!r}.")
+    if original_max_position_embeddings is not None:
+        if (
+            isinstance(original_max_position_embeddings, bool)
+            or not isinstance(original_max_position_embeddings, int)
+            or original_max_position_embeddings <= 0
+        ):
+            raise ValueError(
+                f"original_max_position_embeddings debe ser un entero positivo, recibido {original_max_position_embeddings!r}."
+            )
+
     inv_freq = 1.0 / (theta ** (np.arange(0, head_dim, 2, dtype=np.float32) / float(head_dim)))
     t = np.arange(max_seq_len, dtype=np.float32)
-    if float(scaling_factor) > 1.0:
-        t = t / np.float32(scaling_factor)
+    scale = float(scaling_factor)
+    if scaling_type == "yarn" and scale > 1.0:
+        orig_ctx = (
+            float(original_max_position_embeddings)
+            if original_max_position_embeddings is not None
+            else max(1.0, float(max_seq_len) / scale)
+        )
+        beta_fast, beta_slow = 32.0, 1.0
+        wavelen = (2.0 * math.pi) / inv_freq
+        smooth = np.clip((orig_ctx / wavelen - beta_slow) / (beta_fast - beta_slow), 0.0, 1.0).astype(np.float32)
+        inv_freq = (np.float32(1.0) - smooth) * (inv_freq / np.float32(scale)) + smooth * inv_freq
+        mscale = np.float32(0.1 * math.log(scale) + 1.0)
+        freqs = np.outer(t, inv_freq)
+        emb = np.concatenate((freqs, freqs), axis=-1)
+        return (np.cos(emb) * mscale).astype(np.float32), (np.sin(emb) * mscale).astype(np.float32)
+
+    if scale > 1.0:
+        t = t / np.float32(scale)
     freqs = np.outer(t, inv_freq)
     emb = np.concatenate((freqs, freqs), axis=-1)
     return np.cos(emb).astype(np.float32), np.sin(emb).astype(np.float32)
@@ -398,8 +428,39 @@ def _silu(x: np.ndarray) -> np.ndarray:
     return x / (1.0 + np.exp(-clamped))
 
 
+class _QuantKVCache:
+    """Almacenamiento KV-cache simetrico int8 con escala float16 por cabeza y token."""
+
+    def __init__(self, n_kv_heads: int, max_len: int, head_dim: int):
+        self.q8 = np.zeros((n_kv_heads, max_len, head_dim), dtype=np.int8)
+        self.scales = np.ones((n_kv_heads, max_len, 1), dtype=np.float16)
+
+    @property
+    def nbytes(self) -> int:
+        return int(self.q8.nbytes + self.scales.nbytes)
+
+    def write(self, start_pos: int, total_len: int, tensor: np.ndarray) -> None:
+        arr32 = tensor if tensor.dtype == np.float32 else tensor.astype(np.float32)
+        amax = np.max(np.abs(arr32), axis=-1, keepdims=True)
+        scales = np.maximum(amax / np.float32(127.0), np.float32(1e-6)).astype(np.float16)
+        scales_f32 = scales.astype(np.float32)
+        q8 = np.rint(arr32 / scales_f32).clip(-127, 127).astype(np.int8)
+        self.q8[:, start_pos:total_len, :] = q8
+        self.scales[:, start_pos:total_len, :] = scales
+
+    def read(self, total_len: int) -> np.ndarray:
+        return self.q8[:, :total_len, :].astype(np.float32) * self.scales[:, :total_len, :].astype(np.float32)
+
+
 class _NumPyLayer:
-    def __init__(self, state: Dict[str, np.ndarray], idx: int, quant: str, use_qk_norm: bool):
+    def __init__(
+        self,
+        state: Dict[str, np.ndarray],
+        idx: int,
+        quant: str,
+        use_qk_norm: bool,
+        num_experts: int = 0,
+    ):
         p = f"layers.{idx}."
         self.input_norm = np.ascontiguousarray(state[f"{p}input_norm.weight"].astype(np.float32))
         self.post_attn_norm = np.ascontiguousarray(state[f"{p}post_attn_norm.weight"].astype(np.float32))
@@ -416,19 +477,43 @@ class _NumPyLayer:
             self.q_norm = None
             self.k_norm = None
 
-        self.gate_proj = LinearWeight(state[f"{p}mlp.gate_proj.weight"], quant=quant)
-        self.up_proj = LinearWeight(state[f"{p}mlp.up_proj.weight"], quant=quant)
-        self.down_proj = LinearWeight(state[f"{p}mlp.down_proj.weight"], quant=quant)
+        self.num_experts = num_experts
+        if num_experts > 0:
+            self.moe_gate: Optional[LinearWeight] = LinearWeight(state[f"{p}mlp.gate.weight"], quant=quant)
+            self.experts: Optional[List[Tuple[LinearWeight, LinearWeight, LinearWeight]]] = [
+                (
+                    LinearWeight(state[f"{p}mlp.experts.{e}.gate_proj.weight"], quant=quant),
+                    LinearWeight(state[f"{p}mlp.experts.{e}.up_proj.weight"], quant=quant),
+                    LinearWeight(state[f"{p}mlp.experts.{e}.down_proj.weight"], quant=quant),
+                )
+                for e in range(num_experts)
+            ]
+            self.gate_proj = None
+            self.up_proj = None
+            self.down_proj = None
+        else:
+            self.moe_gate = None
+            self.experts = None
+            self.gate_proj = LinearWeight(state[f"{p}mlp.gate_proj.weight"], quant=quant)
+            self.up_proj = LinearWeight(state[f"{p}mlp.up_proj.weight"], quant=quant)
+            self.down_proj = LinearWeight(state[f"{p}mlp.down_proj.weight"], quant=quant)
 
 
 class NumPyMiLLM:
-    """Implementación exacta de MiLLM v1/v2 en NumPy puro con KV-cache para CPU sin PyTorch."""
+    """Implementación exacta de MiLLM v1/v2/v3 en NumPy puro con KV-cache (fp32 o int8) para CPU sin PyTorch."""
 
-    def __init__(self, cfg: Dict[str, Any], state: Dict[str, np.ndarray], quant: str = "fp32"):
+    def __init__(
+        self,
+        cfg: Dict[str, Any],
+        state: Dict[str, np.ndarray],
+        quant: str = "fp32",
+        kv_int8: bool = False,
+    ):
         if not isinstance(cfg, dict) or not isinstance(state, dict):
             raise ValueError("cfg y state deben ser diccionarios.")
         self.cfg = dict(cfg)
         self.quant = quant
+        self.kv_int8 = bool(kv_int8)
 
         def _positive_int(key: str, default: int) -> int:
             raw = self.cfg.get(key, default)
@@ -486,6 +571,41 @@ class NumPyMiLLM:
             raise ValueError(
                 f"rope_scaling_factor debe ser finito y >= 1.0, recibido {self.rope_scaling_factor!r}."
             )
+        raw_scaling_type = self.cfg.get("rope_scaling_type", "linear")
+        self.rope_scaling_type = str(raw_scaling_type).strip().lower()
+        if self.rope_scaling_type not in ("linear", "yarn"):
+            raise ValueError(
+                f"rope_scaling_type debe ser 'linear' o 'yarn', recibido {raw_scaling_type!r}."
+            )
+        raw_orig_ctx = self.cfg.get("original_max_position_embeddings")
+        if raw_orig_ctx is not None:
+            if isinstance(raw_orig_ctx, bool) or not isinstance(raw_orig_ctx, int) or raw_orig_ctx <= 0:
+                raise ValueError(f"original_max_position_embeddings inválido: {raw_orig_ctx!r}.")
+        self.original_max_position_embeddings: Optional[int] = raw_orig_ctx
+
+        raw_num_experts = self.cfg.get("num_experts", 0)
+        if isinstance(raw_num_experts, bool):
+            raise ValueError(f"num_experts inválido en la configuración: {raw_num_experts!r}.")
+        try:
+            self.num_experts = int(raw_num_experts)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("num_experts inválido en la configuración.") from exc
+        if self.num_experts < 0:
+            raise ValueError(f"num_experts debe ser >= 0, recibido {self.num_experts}.")
+
+        raw_top_k = self.cfg.get("num_experts_per_tok", 2)
+        if isinstance(raw_top_k, bool):
+            raise ValueError(f"num_experts_per_tok inválido en la configuración: {raw_top_k!r}.")
+        try:
+            self.num_experts_per_tok = int(raw_top_k)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("num_experts_per_tok inválido en la configuración.") from exc
+        if self.num_experts_per_tok < 1:
+            raise ValueError(f"num_experts_per_tok debe ser >= 1, recibido {self.num_experts_per_tok}.")
+        if self.num_experts > 0 and self.num_experts_per_tok > self.num_experts:
+            raise ValueError(
+                f"num_experts_per_tok ({self.num_experts_per_tok}) > num_experts ({self.num_experts})."
+            )
 
         def _get_state(name: str) -> np.ndarray:
             if name not in state:
@@ -524,17 +644,33 @@ class NumPyMiLLM:
             _expect_shape(f"{p}attn.k_proj.weight", _get_state(f"{p}attn.k_proj.weight"), (kv_out, self.hidden_size))
             _expect_shape(f"{p}attn.v_proj.weight", _get_state(f"{p}attn.v_proj.weight"), (kv_out, self.hidden_size))
             _expect_shape(f"{p}attn.o_proj.weight", _get_state(f"{p}attn.o_proj.weight"), (self.hidden_size, q_out))
-            gate = _get_state(f"{p}mlp.gate_proj.weight")
-            up = _get_state(f"{p}mlp.up_proj.weight")
-            down = _get_state(f"{p}mlp.down_proj.weight")
-            if gate.ndim != 2 or up.ndim != 2 or down.ndim != 2:
-                raise ValueError(f"Pesos MLP inválidos en capa {idx}.")
-            intermediate = gate.shape[0]
-            if intermediate <= 0:
-                raise ValueError(f"Dimensión intermedia inválida en capa {idx}: {intermediate}.")
-            _expect_shape(f"{p}mlp.gate_proj.weight", gate, (intermediate, self.hidden_size))
-            _expect_shape(f"{p}mlp.up_proj.weight", up, (intermediate, self.hidden_size))
-            _expect_shape(f"{p}mlp.down_proj.weight", down, (self.hidden_size, intermediate))
+            if self.num_experts > 0:
+                _expect_shape(f"{p}mlp.gate.weight", _get_state(f"{p}mlp.gate.weight"), (self.num_experts, self.hidden_size))
+                for e in range(self.num_experts):
+                    ep = f"{p}mlp.experts.{e}."
+                    gate = _get_state(f"{ep}gate_proj.weight")
+                    up = _get_state(f"{ep}up_proj.weight")
+                    down = _get_state(f"{ep}down_proj.weight")
+                    if gate.ndim != 2 or up.ndim != 2 or down.ndim != 2:
+                        raise ValueError(f"Pesos MoE inválidos en capa {idx} experto {e}.")
+                    intermediate = gate.shape[0]
+                    if intermediate <= 0:
+                        raise ValueError(f"Dimensión intermedia inválida en capa {idx} experto {e}: {intermediate}.")
+                    _expect_shape(f"{ep}gate_proj.weight", gate, (intermediate, self.hidden_size))
+                    _expect_shape(f"{ep}up_proj.weight", up, (intermediate, self.hidden_size))
+                    _expect_shape(f"{ep}down_proj.weight", down, (self.hidden_size, intermediate))
+            else:
+                gate = _get_state(f"{p}mlp.gate_proj.weight")
+                up = _get_state(f"{p}mlp.up_proj.weight")
+                down = _get_state(f"{p}mlp.down_proj.weight")
+                if gate.ndim != 2 or up.ndim != 2 or down.ndim != 2:
+                    raise ValueError(f"Pesos MLP inválidos en capa {idx}.")
+                intermediate = gate.shape[0]
+                if intermediate <= 0:
+                    raise ValueError(f"Dimensión intermedia inválida en capa {idx}: {intermediate}.")
+                _expect_shape(f"{p}mlp.gate_proj.weight", gate, (intermediate, self.hidden_size))
+                _expect_shape(f"{p}mlp.up_proj.weight", up, (intermediate, self.hidden_size))
+                _expect_shape(f"{p}mlp.down_proj.weight", down, (self.hidden_size, intermediate))
             if self.use_qk_norm and f"{p}attn.q_norm.weight" in state:
                 _expect_shape(f"{p}attn.q_norm.weight", _get_state(f"{p}attn.q_norm.weight"), (self.head_dim,))
                 _expect_shape(f"{p}attn.k_norm.weight", _get_state(f"{p}attn.k_norm.weight"), (self.head_dim,))
@@ -549,7 +685,13 @@ class NumPyMiLLM:
         self.norm = np.ascontiguousarray(norm_arr.astype(np.float32))
 
         self.layers = [
-            _NumPyLayer(state, idx, quant=quant, use_qk_norm=self.use_qk_norm)
+            _NumPyLayer(
+                state,
+                idx,
+                quant=quant,
+                use_qk_norm=self.use_qk_norm,
+                num_experts=self.num_experts,
+            )
             for idx in range(self.num_layers)
         ]
         self.cos, self.sin = _precompute_rope(
@@ -557,13 +699,20 @@ class NumPyMiLLM:
             self.max_ctx,
             self.rope_theta,
             self.rope_scaling_factor,
+            scaling_type=self.rope_scaling_type,
+            original_max_position_embeddings=self.original_max_position_embeddings,
         )
         self._inv_sqrt_d = 1.0 / math.sqrt(self.head_dim)
 
     @classmethod
-    def from_checkpoint(cls, path: str, quant: str = "fp32") -> Tuple["NumPyMiLLM", Dict[str, Any]]:
+    def from_checkpoint(
+        cls,
+        path: str,
+        quant: str = "fp32",
+        kv_int8: bool = False,
+    ) -> Tuple["NumPyMiLLM", Dict[str, Any]]:
         cfg, state = load_checkpoint_without_torch(path)
-        model = cls(cfg, state, quant=quant)
+        model = cls(cfg, state, quant=quant, kv_int8=kv_int8)
         return model, cfg
 
     def param_count(self) -> int:
@@ -574,21 +723,56 @@ class NumPyMiLLM:
         if id(lm_buf) != id(emb_buf):
             total += self.vocab_size * self.hidden_size
         for layer in self.layers:
-            for lw in (
+            weights_to_count: List[LinearWeight] = [
                 layer.q_proj,
                 layer.k_proj,
                 layer.v_proj,
                 layer.o_proj,
-                layer.gate_proj,
-                layer.up_proj,
-                layer.down_proj,
-            ):
+            ]
+            if layer.num_experts > 0 and layer.moe_gate is not None and layer.experts is not None:
+                weights_to_count.append(layer.moe_gate)
+                for eg, eu, ed in layer.experts:
+                    weights_to_count.extend((eg, eu, ed))
+            else:
+                assert layer.gate_proj is not None and layer.up_proj is not None and layer.down_proj is not None
+                weights_to_count.extend((layer.gate_proj, layer.up_proj, layer.down_proj))
+            for lw in weights_to_count:
                 if id(lw) not in seen:
                     seen.add(id(lw))
                     total += lw.shape[0] * lw.shape[1]
             total += 2 * self.hidden_size
             if layer.use_qk_norm:
                 total += 2 * self.head_dim
+        return total
+
+    def _alloc_kv_caches(self, alloc_len: int) -> Tuple[List[Any], List[Any]]:
+        if self.kv_int8:
+            k_caches: List[Any] = [
+                _QuantKVCache(self.n_kv_heads, alloc_len, self.head_dim)
+                for _ in range(self.num_layers)
+            ]
+            v_caches: List[Any] = [
+                _QuantKVCache(self.n_kv_heads, alloc_len, self.head_dim)
+                for _ in range(self.num_layers)
+            ]
+            return k_caches, v_caches
+        k_caches = [
+            np.zeros((self.n_kv_heads, alloc_len, self.head_dim), dtype=np.float32)
+            for _ in range(self.num_layers)
+        ]
+        v_caches = [
+            np.zeros((self.n_kv_heads, alloc_len, self.head_dim), dtype=np.float32)
+            for _ in range(self.num_layers)
+        ]
+        return k_caches, v_caches
+
+    def kv_cache_bytes(self, seq_len: Optional[int] = None) -> int:
+        """Devuelve la huella total en bytes del KV-cache (K+V) para seq_len o max_ctx."""
+        length = int(self.max_ctx if seq_len is None else seq_len)
+        k_caches, v_caches = self._alloc_kv_caches(max(1, length))
+        total = 0
+        for kc, vc in zip(k_caches, v_caches):
+            total += int(kc.nbytes) + int(vc.nbytes)
         return total
 
     def _forward_hidden(
@@ -628,11 +812,19 @@ class NumPyMiLLM:
                 k = _rms_norm(k, layer.k_norm, self.rms_eps)
 
             q, k = _apply_rope(q, k, self.cos, self.sin, start_pos=start_pos)
-            k_caches[idx][:, start_pos:total_len, :] = k
-            v_caches[idx][:, start_pos:total_len, :] = v
-
-            k_all = k_caches[idx][:, :total_len, :]
-            v_all = v_caches[idx][:, :total_len, :]
+            kc = k_caches[idx]
+            vc = v_caches[idx]
+            if isinstance(kc, _QuantKVCache):
+                assert isinstance(vc, _QuantKVCache)
+                kc.write(start_pos, total_len, k)
+                vc.write(start_pos, total_len, v)
+                k_all = kc.read(total_len)
+                v_all = vc.read(total_len)
+            else:
+                kc[:, start_pos:total_len, :] = k
+                vc[:, start_pos:total_len, :] = v
+                k_all = kc[:, :total_len, :]
+                v_all = vc[:, :total_len, :]
             k_rep = np.repeat(k_all, self.n_rep, axis=0)
             v_rep = np.repeat(v_all, self.n_rep, axis=0)
 
@@ -656,7 +848,51 @@ class NumPyMiLLM:
 
             x_cur = x_cur + layer.o_proj.matmul(attn_flat)
             h_mlp = _rms_norm(x_cur, layer.post_attn_norm, self.rms_eps)
-            mlp_out = layer.down_proj.matmul(_silu(layer.gate_proj.matmul(h_mlp)) * layer.up_proj.matmul(h_mlp))
+            if layer.num_experts > 0 and layer.moe_gate is not None and layer.experts is not None:
+                k_top = self.num_experts_per_tok
+                router_logits = layer.moe_gate.matmul(h_mlp)
+                if is_single:
+                    if k_top < layer.num_experts:
+                        part = np.argpartition(router_logits, -k_top)[-k_top:]
+                        topk_idx = part[np.argsort(router_logits[part])[::-1]]
+                    else:
+                        topk_idx = np.argsort(router_logits)[::-1]
+                    sel = router_logits[topk_idx]
+                    sel = sel - np.max(sel)
+                    w = np.exp(sel)
+                    w = w / np.sum(w)
+                    mlp_out = np.zeros((self.hidden_size,), dtype=np.float32)
+                    for eid, weight in zip(topk_idx, w):
+                        eg, eu, ed = layer.experts[int(eid)]
+                        mlp_out = mlp_out + np.float32(weight) * ed.matmul(
+                            _silu(eg.matmul(h_mlp)) * eu.matmul(h_mlp)
+                        )
+                else:
+                    if k_top < layer.num_experts:
+                        topk_idx = np.argpartition(router_logits, -k_top, axis=-1)[:, -k_top:]
+                    else:
+                        topk_idx = np.broadcast_to(
+                            np.arange(layer.num_experts, dtype=np.int64)[None, :],
+                            (seq_len, layer.num_experts),
+                        )
+                    sel = np.take_along_axis(router_logits, topk_idx, axis=-1)
+                    sel = sel - np.max(sel, axis=-1, keepdims=True)
+                    exp_s = np.exp(sel)
+                    weights = exp_s / np.sum(exp_s, axis=-1, keepdims=True)
+                    mlp_out = np.zeros((seq_len, self.hidden_size), dtype=np.float32)
+                    for e_idx, (eg, eu, ed) in enumerate(layer.experts):
+                        mask = topk_idx == e_idx
+                        if not np.any(mask):
+                            continue
+                        tok_rows, slot_cols = np.nonzero(mask)
+                        h_sel = h_mlp[tok_rows]
+                        e_out = ed.matmul(_silu(eg.matmul(h_sel)) * eu.matmul(h_sel))
+                        np.add.at(mlp_out, tok_rows, e_out * weights[tok_rows, slot_cols, None])
+            else:
+                assert layer.gate_proj is not None and layer.up_proj is not None and layer.down_proj is not None
+                mlp_out = layer.down_proj.matmul(
+                    _silu(layer.gate_proj.matmul(h_mlp)) * layer.up_proj.matmul(h_mlp)
+                )
             x_cur = x_cur + mlp_out
         return x_cur
 
@@ -664,8 +900,8 @@ class NumPyMiLLM:
         self,
         token_ids: Sequence[int],
         start_pos: int,
-        k_caches: List[np.ndarray],
-        v_caches: List[np.ndarray],
+        k_caches: List[Any],
+        v_caches: List[Any],
     ) -> np.ndarray:
         x_cur = self._forward_hidden(token_ids, start_pos=start_pos, k_caches=k_caches, v_caches=v_caches)
         last_vec = x_cur if len(token_ids) == 1 else x_cur[-1]
@@ -680,14 +916,7 @@ class NumPyMiLLM:
             raise ValueError("token_ids no puede estar vacío en forward_all_logits.")
         if seq_len > self.max_ctx:
             raise ValueError(f"La secuencia ({seq_len}) supera max_ctx ({self.max_ctx}).")
-        k_caches = [
-            np.zeros((self.n_kv_heads, seq_len, self.head_dim), dtype=np.float32)
-            for _ in range(self.num_layers)
-        ]
-        v_caches = [
-            np.zeros((self.n_kv_heads, seq_len, self.head_dim), dtype=np.float32)
-            for _ in range(self.num_layers)
-        ]
+        k_caches, v_caches = self._alloc_kv_caches(seq_len)
         hidden = self._forward_hidden(ids, start_pos=0, k_caches=k_caches, v_caches=v_caches)
         if hidden.ndim == 1:
             hidden = hidden[None, :]
@@ -713,14 +942,7 @@ class NumPyMiLLM:
         if len(ids) >= self.max_ctx:
             ids = ids[-(self.max_ctx - 1) :]
 
-        k_caches = [
-            np.zeros((self.n_kv_heads, self.max_ctx, self.head_dim), dtype=np.float32)
-            for _ in range(self.num_layers)
-        ]
-        v_caches = [
-            np.zeros((self.n_kv_heads, self.max_ctx, self.head_dim), dtype=np.float32)
-            for _ in range(self.num_layers)
-        ]
+        k_caches, v_caches = self._alloc_kv_caches(self.max_ctx)
 
         generated = list(ids)
         eos_set = set(eos_token_ids or ())

@@ -12,5 +12,5 @@ Esta carpeta guarda archivos históricos de MiLLM-Studio que **no** forman parte
 ## Reglas
 
 - **No importar** desde `millm_studio/`, `tests/` ni `training_scripts/`.
-- **No es un punto de partida** para modelos nuevos: para el código vigente usá `millm_studio/` (ver `README.md` y `ARCHITECTURE_NOTES.md`).
+- **No es un punto de partida** para modelos nuevos: para el código vigente usá `millm_studio/` (ver `README.md` y `ROADMAP.md`).
 - Si algún día se decide recuperar algo de aquí, portarlo explícitamente a la API actual y sumar tests antes de usarlo.

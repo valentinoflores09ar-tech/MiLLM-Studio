@@ -32,6 +32,7 @@ Uso:
 import json
 import os
 import re
+import shutil
 from typing import Dict, List, Optional
 
 import _common as common
@@ -64,6 +65,31 @@ def _needs_staging(tokens: List[str], model_dir: str) -> bool:
         if not os.path.isfile(direct) and os.path.isfile(out_cand):
             return True
     return False
+
+
+def _stage_file_inside(src: str, dst: str, dry_run: bool = False) -> None:
+    """Copia o crea enlace duro dentro de stage_dir para que os.path.realpath quede acotado."""
+    if dry_run:
+        print(f"[dry-run] stage {dst} <- {src}", flush=True)
+        return
+    src_abs = os.path.abspath(src)
+    dst_abs = os.path.abspath(dst)
+    if src_abs == dst_abs:
+        return
+    if os.path.lexists(dst_abs):
+        if os.path.islink(dst_abs):
+            os.unlink(dst_abs)
+        elif os.path.samefile(src_abs, dst_abs):
+            return
+        else:
+            os.remove(dst_abs)
+    parent = os.path.dirname(dst_abs)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    try:
+        os.link(src_abs, dst_abs)
+    except OSError:
+        shutil.copy2(src_abs, dst_abs)
 
 
 def main() -> int:
@@ -124,7 +150,7 @@ def main() -> int:
     if _needs_staging(eval_ckpts, model_dir):
         stage_dir = os.path.abspath(args.eval_dir) if args.eval_dir else os.path.join(model_dir, "_eval_stage")
         common.ensure_dir(stage_dir, args.dry_run)
-        common.link_or_copy(tokenizer, os.path.join(stage_dir, "tokenizer.json"), args.dry_run)
+        _stage_file_inside(tokenizer, os.path.join(stage_dir, "tokenizer.json"), args.dry_run)
         staged_names: List[str] = []
         used = set()
         for tok in eval_ckpts:
@@ -148,7 +174,7 @@ def main() -> int:
                     idx += 1
                 dst_name = f"{stem}_{idx}{ext}"
             used.add(dst_name)
-            common.link_or_copy(src, os.path.join(stage_dir, dst_name), args.dry_run)
+            _stage_file_inside(src, os.path.join(stage_dir, dst_name), args.dry_run)
             staged_names.append(dst_name)
         eval_model_dir = stage_dir
         eval_ckpts = staged_names

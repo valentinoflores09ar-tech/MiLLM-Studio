@@ -23,13 +23,13 @@ def _load_script_module(filename: str, mod_name: str):
 
 
 class TestExpandedTrainingScripts25To40(unittest.TestCase):
-    def test_exact_count_and_numbering_01_to_40(self):
+    def test_exact_count_and_numbering_01_to_42(self):
         scripts = sorted(
             os.path.basename(p) for p in glob.glob(os.path.join(SCRIPTS_DIR, "[0-9][0-9]_*.py"))
         )
-        self.assertEqual(len(scripts), 40, f"Se esperaban 40 recetas, encontradas: {scripts}")
+        self.assertEqual(len(scripts), 42, f"Se esperaban 42 recetas, encontradas: {scripts}")
         prefixes = [name[:2] for name in scripts]
-        self.assertEqual(prefixes, [f"{i:02d}" for i in range(1, 41)])
+        self.assertEqual(prefixes, [f"{i:02d}" for i in range(1, 43)])
 
     def test_recipe_26_curriculum_disjoint_heldout_and_dry_run_clean(self):
         script = os.path.join(SCRIPTS_DIR, "26_datos_curriculum_estrecho_es.py")
@@ -193,6 +193,22 @@ class TestExpandedTrainingScripts25To40(unittest.TestCase):
         self.assertEqual(mod28.PARAMS_88M, 85_741_824)
         mod30 = _load_script_module("30_contexto_largo_rope.py", "millm_test_r30")
         self.assertEqual(mod30.PRESETS["150m"]["hidden_size"], 896)
+
+    def test_recipe38_stage_file_inside_is_accepted_by_resolve_local_ckpt(self):
+        from millm_studio.chat_cli import resolve_local_ckpt
+
+        mod38 = _load_script_module("38_eval_golden_y_val_bpb.py", "millm_test_r38")
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = os.path.join(tmp, "out")
+            stage_dir = os.path.join(tmp, "_eval_stage")
+            os.makedirs(out_dir, exist_ok=True)
+            src_ckpt = os.path.join(out_dir, "millm_test_fp16.pt")
+            with open(src_ckpt, "wb") as fh:
+                fh.write(b"PKtest")
+            dst_ckpt = os.path.join(stage_dir, "millm_test_fp16.pt")
+            mod38._stage_file_inside(src_ckpt, dst_ckpt, dry_run=False)
+            resolved = resolve_local_ckpt(stage_dir, "millm_test_fp16.pt")
+            self.assertEqual(os.path.abspath(resolved or ""), os.path.abspath(dst_ckpt))
 
 
 if __name__ == "__main__":

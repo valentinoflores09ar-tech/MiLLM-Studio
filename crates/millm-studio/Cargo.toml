@@ -1,0 +1,40 @@
+[package]
+name = "millm-studio"
+version = "2.0.0-alpha.1"
+edition = "2021"
+license = "MIT"
+description = "Runtime local liviano en Rust para MiLLM-ES: API OpenAI, Web UI embebida y BTM Streaming Merger."
+
+[lib]
+name = "millm_studio_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "millm"
+path = "src/main.rs"
+
+[dependencies]
+async-stream = "0.3"
+axum = "0.7"
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+futures-core = "0.3"
+half = "2.4"
+memmap2 = "0.9"
+mime_guess = "2"
+rand = "0.8"
+rust-embed = "8"
+safetensors = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2.6"
+thiserror = "1"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "signal", "sync", "rt-multi-thread"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
+tower = { version = "0.4", features = ["util"] }

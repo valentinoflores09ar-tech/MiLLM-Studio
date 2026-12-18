@@ -23,7 +23,7 @@ modulo correspondiente en `millm_studio/` y `references/fusion-y-eval.md`.
 | `colab-stop` | `--session` |
 | `data` | `--work_dir` `--wiki_mb` `--vocab_size` `--custom_jsonl` `--profile` `--val_mb` |
 | `tokenizer` | `--inputs` `--output` `--vocab_size` `--min_frequency` |
-| `pretrain` | `--work_dir` `--optimizer` `--use_qk_norm` `--z_loss` `--vocab_size` `--hidden_size` `--num_layers` `--num_heads` `--num_kv_heads` `--intermediate_size` `--rope_theta` `--grad_checkpoint` `--target_steps` `--total_steps` `--batch_size` `--grad_accum` `--seq_len` `--lr` `--muon_lr` `--min_lr` `--warmup_steps` `--save_every` `--log_every` `--eval_every` `--eval_blocks` `--metrics_out` `--init_from` `--dtype` `--compile` `--rope_scaling_factor` `--chunk_mb` |
+| `pretrain` | `--work_dir` `--optimizer` `--use_qk_norm` `--z_loss` `--vocab_size` `--hidden_size` `--num_layers` `--num_heads` `--num_kv_heads` `--intermediate_size` `--rope_theta` `--grad_checkpoint` `--target_steps` `--total_steps` `--batch_size` `--grad_accum` `--seq_len` `--lr` `--muon_lr` `--min_lr` `--warmup_steps` `--save_every` `--log_every` `--eval_every` `--eval_blocks` `--metrics_out` `--init_from` `--dtype` `--compile` `--rope_scaling_factor` `--rope_scaling_type` `--num_experts` `--num_experts_per_tok` `--moe_aux_loss_weight` `--chunk_mb` |
 | `sft` | `--work_dir` `--optimizer` `--epochs` `--batch_size` `--grad_accum` `--lr` `--muon_lr` `--max_samples` `--target_steps` `--log_every` `--save_every` `--lora_rank` `--lora_alpha` `--dtype` `--compile` `--grad_checkpoint` `--chunk_mb` |
 | `dpo` | `--work_dir` `--base_ckpt` `--data` `--steps` `--lr` `--beta` `--batch_size` `--grad_accum` `--chunk_mb` `--dtype` `--out_name` |
 | `grpo` | `--work_dir` `--steps` `--group_size` `--lr` `--kl_beta` `--verifier_timeout` `--chunk_mb` |
@@ -33,7 +33,7 @@ modulo correspondiente en `millm_studio/` y `references/fusion-y-eval.md`.
 | `export-safetensors` | `--ckpt` `--out` `--dtype` |
 | `eval` | `--mode` `--session` `--remote_dir` `--model_dir` `--ckpts` `--out_md` `--out_json` `--golden` `--rubric_file` `--val_bin` `--val_meta` `--val_text` `--val_seq_len` `--val_max_blocks` `--verifier_timeout` `--temperature` `--top_p` `--max_new_tokens` `--repetition_penalty` `--int8` `--prompts` `--out-md` `--out-json` |
 | `watch` | `--log` `--follow` `--interval` `--title` |
-| `chat` | `--mode` `--session` `--remote_dir` `--model_dir` `--ckpt` `--int8` `--temperature` `--top_p` `--max_new_tokens` `--no-think` `--force-think` `--debug` |
+| `chat` | `--mode` `--session` `--remote_dir` `--model_dir` `--ckpt` `--int8` `--kv-int8` `--temperature` `--top_p` `--max_new_tokens` `--no-think` `--force-think` `--debug` |
 | `ui` | `--host` `--port` `--model_dir` `--ckpt` `--int8` `--no-browser` |
 
 Notas de flags:
@@ -179,6 +179,10 @@ usage: __main__.py [-h] [--work_dir WORK_DIR] [--optimizer {muon,adamw}]
                    [--metrics_out METRICS_OUT] [--init_from INIT_FROM]
                    [--dtype {auto,fp16,bf16}] [--compile]
                    [--rope_scaling_factor ROPE_SCALING_FACTOR]
+                   [--rope_scaling_type {linear,yarn}]
+                   [--num_experts NUM_EXPERTS]
+                   [--num_experts_per_tok NUM_EXPERTS_PER_TOK]
+                   [--moe_aux_loss_weight MOE_AUX_LOSS_WEIGHT]
                    [--chunk_mb CHUNK_MB]
 
 Pre-entrenamiento MiLLM desde cero.
@@ -235,8 +239,20 @@ options:
   --compile             Compila el modelo con torch.compile si está
                         disponible.
   --rope_scaling_factor ROPE_SCALING_FACTOR
-                        Factor de escalado lineal de RoPE para contexto largo
-                        (>= 1.0).
+                        Factor de escalado de RoPE para contexto largo (>=
+                        1.0).
+  --rope_scaling_type {linear,yarn}
+                        Tipo de escalado RoPE para contexto largo ('linear' o
+                        'yarn').
+  --num_experts NUM_EXPERTS
+                        Cantidad de expertos en SparseMoE por bloque (0 = MLP
+                        SwiGLU denso).
+  --num_experts_per_tok NUM_EXPERTS_PER_TOK
+                        Top-k expertos activos por token cuando --num_experts
+                        > 0 (default 2).
+  --moe_aux_loss_weight MOE_AUX_LOSS_WEIGHT
+                        Peso de la perdida auxiliar Switch de balance de carga
+                        MoE (default 0.01).
   --chunk_mb CHUNK_MB   Tamaño máximo en MB de cada .partN al exportar (0 =
                         solo .pt, sin partes).
 ```
@@ -530,9 +546,10 @@ options:
 ```text
 usage: __main__.py [-h] [--mode {auto,numpy,local,colab}] [--session SESSION]
                    [--remote_dir REMOTE_DIR] [--model_dir MODEL_DIR]
-                   [--ckpt CKPT] [--int8] [--temperature TEMPERATURE]
-                   [--top_p TOP_P] [--max_new_tokens MAX_NEW_TOKENS]
-                   [--no-think] [--force-think] [--debug]
+                   [--ckpt CKPT] [--int8] [--kv-int8]
+                   [--temperature TEMPERATURE] [--top_p TOP_P]
+                   [--max_new_tokens MAX_NEW_TOKENS] [--no-think]
+                   [--force-think] [--debug]
 
 Chat interactivo por terminal con MiLLM-ES.
 
@@ -544,6 +561,7 @@ options:
   --model_dir MODEL_DIR
   --ckpt CKPT
   --int8                Cuantización dinámica int8 en CPU local
+  --kv-int8             Cuantiza el KV-cache a int8 en inferencia NumPy
   --temperature TEMPERATURE
   --top_p TOP_P
   --max_new_tokens MAX_NEW_TOKENS

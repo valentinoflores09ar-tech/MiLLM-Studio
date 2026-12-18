@@ -4,10 +4,10 @@ Entorno completo, modular y transparente construido **100 % desde cero en PyTorc
 
 ---
 
-## Qué es y qué NO es MiLLM-Studio
+## Visión, arquitectura y transparencia técnica
 
-- **Qué ES:** un **laboratorio educativo y experimental** de extremo a extremo para entender, modificar y medir cada etapa de un LLM propio construido **100 % desde cero** (tokenizador BPE en español/código, Transformer con GQA/RoPE/SwiGLU/QK-Norm/z-Loss, optimizador `Muon + AdamW`, pre-entrenamiento `uint16` sin padding, SFT/LoRA, DPO, GRPO, razonamiento `<think>`, Branch-Train-Merge, evaluación `val_bpb` + prompts con rúbrica, exportación `.safetensors`/GGUF e inferencia offline en CPU sin PyTorch).
-- **Qué NO ES:** **NO compite con LM Studio, Jan ni ChatGPT** como asistente listo para producción ni reemplaza modelos fundacionales de miles de millones de parámetros. Un modelo chico (`53.5M–150M`) entrenado desde cero en pocas horas sirve para aprender la ingeniería real, experimentar ablaciones y resolver diálogo simple o funciones cortas de Python — **no** es una enciclopedia factual ni un copiloto confiable para código complejo en producción.
+- **Visión del proyecto:** `MiLLM-Studio` es una plataforma abierta de ingeniería de modelos fundacionales construida **100 % desde cero** (sin pesos heredados) para dominar cada capa del stack LLM: tokenizador Byte-Level BPE nativo en Rust (`crates/millm-tokenizer/`), arquitectura moderna con `GQA` / `RoPE` / `YaRN` / `SwiGLU` / `RMSNorm` / `QK-Norm` / `z-Loss` / `SparseMoE`, optimizador híbrido `Muon + AdamW`, pre-entrenamiento `uint16` sin padding, `SFT`/`LoRA`, `DPO`, `GRPO` verificable, razonamiento `<think>`, fusión *streaming* (`Linear`/`SLERP`/`Task Arithmetic`/`TIES`/`DARE-TIES`), exportación `.safetensors` + GGUF v3 y servidor nativo en Rust (`crates/millm-studio/`).
+- **Transparencia científica por escala:** la capacidad real de un modelo depende directamente de su presupuesto de parámetros, tokens limpios y post-entrenamiento. Hoy los pesos chicos verificados (`53.5M–150M`) sirven para validar ablaciones, diálogo cotidiano y funciones cortas en Python; a partir de ahí el proyecto escala sistemáticamente hacia `250M`, `SparseMoE` con contexto largo `YaRN`, y arquitecturas frontera nivel **DeepSeek (`1B → 7B+ MoE` con MLA y agentes nativos)** documentadas en [ROADMAP.md](./ROADMAP.md).
 
 ---
 
@@ -82,7 +82,7 @@ Cifras exactas calculadas con [calc_millm_budget.py](./.agents/skills/millm-cola
 | **Estable** | Core, datos y tokenizador | Arquitectura `MiLLM` v1/v2/v3 (`model.py`), tokenizador BPE propio (`16.384` tokens ES+Código), pipeline `data` v1/v2 con split held-out (`--val_mb`, `val_tokens.bin`, `val_meta.json`), pretrain `Muon + AdamW` (`fp16`/`bf16`, `--grad_checkpoint`, `--compile`, `metrics.jsonl`), SFT completo y LoRA (`--lora_rank`). |
 | **Estable** | Inferencia offline, UI y formatos | Motor NumPy (`numpy_engine.py` en `fp32`/`int8` leyendo `.pt` y `.safetensors`), `safetensors_io.py` (`export-safetensors`), `export_gguf.py` (`f32`/`f16`/`q8_0`, `--modelfile`, `--chunk_mb`), paridad `tools/verify_gguf_parity.py`, `eval` (`--golden` + `val_bpb`), Web UI local (`127.0.0.1:7860`), Chat CLI (`--mode auto`, UTF-8 streaming, `/debug`, `/pensar`), dashboard `watch`, lanzadores `.bat`/`.sh` y notebook `notebooks/MiLLM_Studio_Colab.ipynb`. |
 | **Experimental** | Post-entrenamiento avanzado y Colab CLI | DPO (`dpo`), GRPO con verificador AST en 40 tareas Python (`grpo`), SFT de razonamiento `<think>` estilo R1 (`reason`), fusión multi-rama (`merge`: Linear, SLERP, Task Arithmetic, TIES, DARE-TIES — estable en `53.5M`, experimental en `120M–250M` por RAM), recetas `120M–250M` y ablaciones (`training_scripts/21`–`24`), automatización remota vía `colab_runner.py`. |
-| **Planificado (`v2.0 Rust`)** | Estudio nativo en Rust | Binario único `millm.exe` (`axum` + `rust-embed` + `llama-cpp-2`), API compatible OpenAI `/v1/*` con API Keys SHA-256, merge BTM streaming con `safetensors` + `memmap2` en `< 200 MB`, X-Ray Inspector, Split Compare y Colab Sync vía `metrics.jsonl`. Ver [ROADMAP.md](./ROADMAP.md). |
+| **Beta (`v2.0 Rust` + Fase 4/6)** | Estudio & tokenizador en Rust + MoE/YaRN | Workspace en [crates/](./crates/) (`millm-studio` + `millm-tokenizer`, verificado con `fmt=0`, `clippy=0`, `16/16` tests) compilado en nube vía [.github/workflows/rust-release.yml](./.github/workflows/rust-release.yml): servidor OpenAI `/v1/*` con API Keys SHA-256, merge BTM *streaming* (`memmap2` en `< 200 MB`), Web UI embebida, X-Ray Inspector, Split Compare, tokenizador BPE nativo, además de `SparseMoE`, `RoPE YaRN` y KV-cache `int8` (`--kv-int8`) en `model.py`. Ver [ROADMAP.md](./ROADMAP.md). |
 
 > **Nota transparente sobre `google-colab-cli`:**
 > `google-colab-cli` es una herramienta externa **de terceros no oficial** que puede romperse ante cambios de Google Colab o devolver `HTTP 503`/`412` por disponibilidad o límite de sesiones. La **ruta oficial y estable** para entrenar en la nube es el notebook autónomo **[notebooks/MiLLM_Studio_Colab.ipynb](./notebooks/MiLLM_Studio_Colab.ipynb)** abierto directamente en Google Colab; `millm_studio/colab_runner.py` se mantiene como ayuda opcional/experimental para automatización por CLI.
@@ -109,15 +109,17 @@ Cifras exactas calculadas con [calc_millm_budget.py](./.agents/skills/millm-cola
 ```text
 MiLLM-Studio/
 ├── README.md
-├── ROADMAP.md                    # Estado v1.4.0 (Fase 1) y plan v2.0 en Rust
+├── LICENSE                       # Licencia MIT y cláusula estándar de exención de responsabilidad
+├── ROADMAP.md                    # Estado Fases 1–6 y plan futuro v2.1/v2.2 + estándar DeepSeek
 ├── pyproject.toml                # Empaquetado PEP 621 (dependencia runtime mínima: numpy)
 ├── .gitignore                    # Excluye .pt, .gguf, .safetensors, .part*, out/, checkpoints/
-├── .github/workflows/ci.yml      # CI Ubuntu: compileall (incl. tools), unittest, validate_training_scripts
-├── README_COLAB.md               # Guía detallada para flujo por CLI en Colab Pro
-├── RESUMEN_MANANA.md             # Reporte nocturno histórico (v1.2)
-├── OPCIONES_HERRAMIENTAS.md      # Comparativa objetiva de herramientas + métricas CPU NumPy
-├── ARCHITECTURE_NOTES.md         # Decisiones de arquitectura frente a referencias
+├── .github/workflows/
+│   ├── ci.yml                    # CI Ubuntu: compileall (incl. tools), unittest, validate_training_scripts
+│   └── rust-release.yml          # CI & Release Rust: millm.exe (portable/AVX2) y millm-tokenizer.exe
 ├── DATASETS_LICENSES.md          # Licencias verificadas de los datasets (perfiles v1 y v2)
+├── crates/
+│   ├── millm-studio/             # Servidor OpenAI, merge BTM streaming, X-Ray, Web UI embebida
+│   └── millm-tokenizer/          # Tokenizador Byte-Level BPE nativo en Rust (train/encode/decode/info)
 ├── notebooks/
 │   └── MiLLM_Studio_Colab.ipynb  # Notebook autónomo oficial para entrenar/exportar en Colab
 ├── eval/
@@ -125,7 +127,7 @@ MiLLM-Studio/
 ├── tools/
 │   └── verify_gguf_parity.py     # Verificación de paridad NumPy vs GGUF / llama.cpp
 ├── legacy/                       # Código histórico archivado (no importado)
-├── training_scripts/             # 40 recetas de entrenamiento (ver training_scripts/README.md)
+├── training_scripts/             # 42 recetas de entrenamiento (ver training_scripts/README.md)
 ├── start_chat.bat                # Lanzador Windows chat terminal (--mode auto)
 ├── start_web_ui.bat              # Lanzador Windows Web UI local
 ├── start_chat.sh                 # Lanzador Linux/macOS/WSL chat terminal (LF)
@@ -180,9 +182,10 @@ python -B -m unittest discover -s tests -v
 
 ---
 
-## Licencia y Citación
+## Licencia, Uso Responsable y Citación
 
-- **Código fuente:** distribuido bajo licencia **MIT**.
+- **Código fuente:** distribuido bajo licencia **MIT** ([LICENSE](./LICENSE)). El software se entrega *"tal cual"* (*"AS IS"*), sin garantías de ningún tipo ni responsabilidad de los autores por el uso que hagan terceros.
+- **Uso responsable:** `MiLLM-Studio` provee herramientas de ingeniería, entrenamiento y evaluación de modelos de lenguaje y **no distribuye pesos ni corpus dañinos**. Cada usuario u organización que entrene, ajuste, publique o despliegue modelos derivados es exclusivo responsable de sus datasets, cumplimiento de licencias, evaluaciones de seguridad y usos finales.
 - **Datasets y pesos entrenados:** los corpus descargados durante el entrenamiento están sujetos a las licencias individuales detalladas en [DATASETS_LICENSES.md](./DATASETS_LICENSES.md).
 
 Si usás **MiLLM-Studio** en experimentos, clases o reportes técnicos, podés citarlo con:
