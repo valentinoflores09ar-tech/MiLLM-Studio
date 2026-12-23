@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -450,7 +451,7 @@ class TestRecipe43And44DryRun(unittest.TestCase):
             proc2 = self._run(script, tmp)
             self.assertEqual(proc2.returncode, 0, proc2.stdout + "\n" + proc2.stderr)
             self.assertIn("Entradas autodetectadas: 1", proc2.stdout)
-            self.assertIn(f"--input 'sft:{known}'", proc2.stdout)
+            self.assertIn(f"--input {shlex.quote(f'sft:{known}')}", proc2.stdout)
             self.assertEqual((sorted(os.listdir(tmp)), sorted(os.listdir(data_dir))), before)
 
             proc3 = subprocess.run(
