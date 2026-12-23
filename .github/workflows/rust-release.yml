@@ -115,10 +115,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* -R "$REPO" --clobber
           else
-            gh release create "$TAG" dist/* --title "MiLLM-Studio $TAG" --generate-notes
+            gh release create "$TAG" dist/* -R "$REPO" --title "MiLLM-Studio $TAG" --generate-notes
           fi
