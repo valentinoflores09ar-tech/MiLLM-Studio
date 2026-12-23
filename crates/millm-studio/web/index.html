@@ -692,6 +692,19 @@
       <!-- ==================== CHAT LOCAL ==================== -->
       <section id="tab-chat" class="panel chat-panel active">
         <div class="chat-stream-wrap" id="chatStreamWrap">
+          <div class="card-box hidden" id="noModelsBanner" style="width:100%;max-width:860px;margin:0 auto 14px;border-color:rgba(56,189,248,0.35);background:rgba(56,189,248,0.07);">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <div style="min-width:0;flex:1 1 280px;">
+                <strong style="display:block;font-size:13px;color:var(--accent);margin-bottom:3px;">Sin modelos .gguf locales todavía (modo vista previa)</strong>
+                <div class="status-line">Copiá un archivo <code>.gguf</code> en: <code id="modelsDirPath" style="color:var(--text);">./modelos</code></div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="secondary btn-sm" id="copyModelsDirBtn" type="button">Copiar carpeta</button>
+                <button class="secondary btn-sm" id="bannerGoCopilotBtn" type="button">Ir a Copiloto BYOK</button>
+                <button class="primary btn-sm" id="bannerGoModelsBtn" type="button">Modelos y Hardware</button>
+              </div>
+            </div>
+          </div>
           <div class="chat-empty" id="chatEmptyState">
             <div class="chat-empty-mark" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -962,6 +975,11 @@
       try {
         const res = await (await fetch('/api/models', { headers: authOnlyHeaders() })).json();
         const models = res.models || [];
+        const modelsDir = res.models_dir || './modelos';
+        const dirEl = document.getElementById('modelsDirPath');
+        if (dirEl) dirEl.textContent = modelsDir;
+        const noModelsBanner = document.getElementById('noModelsBanner');
+        if (noModelsBanner) noModelsBanner.classList.toggle('hidden', models.length > 0);
         const opts = models.length
           ? models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${m.quantization})</option>`).join('')
           : '<option value="millm-es-150m">Sin modelos .gguf (modo preview)</option>';
@@ -972,7 +990,7 @@
               <td>${m.size_mb} MB</td><td>${m.est_ram_mb_4gb} MB</td>
               <td><span class="badge ${m.fits_4gb_pc ? 'ok' : 'warn'}">${escapeHtml(m.recommended_for_4gb)}</span></td>
             </tr>`).join('')
-          : '<tr><td colspan="6">Todavía no hay archivos .gguf o .safetensors en la carpeta de modelos.</td></tr>';
+          : `<tr><td colspan="6">Todavía no hay archivos .gguf o .safetensors en <code>${escapeHtml(modelsDir)}</code>.</td></tr>`;
       } catch (_) {}
       try {
         const hw = await (await fetch('/api/hardware', { headers: authOnlyHeaders() })).json();
@@ -1309,6 +1327,38 @@
       document.getElementById('pairingClaimOut').textContent = JSON.stringify(await resp.json(), null, 2);
     });
 
+    document.getElementById('copyModelsDirBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('copyModelsDirBtn');
+      const pathText = (document.getElementById('modelsDirPath').textContent || '').trim();
+      let copied = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(pathText);
+          copied = true;
+        }
+      } catch (_) {}
+      if (!copied) {
+        const ta = document.createElement('textarea');
+        ta.value = pathText;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { copied = document.execCommand('copy'); } catch (_) {}
+        document.body.removeChild(ta);
+      }
+      const prev = btn.textContent;
+      btn.textContent = copied ? 'Carpeta copiada' : 'No se pudo copiar';
+      setTimeout(() => { btn.textContent = prev; }, 2000);
+    });
+    document.getElementById('bannerGoCopilotBtn').addEventListener('click', () => {
+      const tab = document.querySelector('.tab-btn[data-tab="copilot"]');
+      if (tab) tab.click();
+    });
+    document.getElementById('bannerGoModelsBtn').addEventListener('click', () => {
+      const tab = document.querySelector('.tab-btn[data-tab="models"]');
+      if (tab) tab.click();
+    });
     document.getElementById('refreshModelsBtn').addEventListener('click', loadHealthAndModels);
     document.getElementById('refreshMetricsBtn').addEventListener('click', loadMetrics);
     loadHealthAndModels();

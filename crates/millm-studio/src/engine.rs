@@ -124,7 +124,7 @@ impl InferenceBackend for EchoTestBackend {
         let t0 = Instant::now();
         let prompt_tokens = req.prompt.split_whitespace().count().max(1);
         let msg = format!(
-            "<think>\nInspeccionando '{}' (modo vista previa Rust). Para inferencia GGUF nativa conecta llama-cli en PATH.\n</think>\nRecibi tu mensaje para '{}': \"{}\".",
+            "<think>\nModo vista previa local (sin archivo .gguf cargado para '{}').\n</think>\nRecibi tu mensaje para '{}': \"{}\".\n\nPara chatear con un modelo real, copia un archivo .gguf en la carpeta de modelos (pestaña Modelos y Hardware) o usa el Copiloto BYOK con Gemini, OpenAI o DeepSeek.",
             req.model_name,
             req.model_name,
             req.prompt.chars().take(120).collect::<String>()

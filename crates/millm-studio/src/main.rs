@@ -223,7 +223,9 @@ fn run_desktop(models_dir_opt: Option<PathBuf>, preferred_port: u16) -> Result<(
             if let Some(handle) = server_handle.take() {
                 handle.abort();
             }
-            drop(runtime.take());
+            if let Some(rt) = runtime.take() {
+                rt.shutdown_background();
+            }
             *control_flow = ControlFlow::Exit;
         }
     });
