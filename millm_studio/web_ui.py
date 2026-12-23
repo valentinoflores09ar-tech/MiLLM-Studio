@@ -14,6 +14,11 @@ from .reasoning import split_reasoning
 
 _MAX_BODY_BYTES = 256 * 1024
 _LOCAL_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1"})
+_PACKAGE_ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+_PACKAGE_ASSETS = {
+    "/assets/logo-mark.png": ("logo-mark.png", "image/png"),
+    "/favicon.ico": ("favicon.ico", "image/x-icon"),
+}
 
 
 def _is_safe_ckpt_name(name: str) -> bool:
@@ -84,6 +89,7 @@ _DEFAULT_HTML = r"""<!DOCTYPE html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MiLLM-Studio v1.2 — Web UI Local</title>
+<link rel="icon" href="/favicon.ico" sizes="any" />
 <style>
   :root {
     --bg: #0b0f17;
@@ -106,6 +112,8 @@ _DEFAULT_HTML = r"""<!DOCTYPE html>
     padding: 12px 18px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
   }
   header h1 { margin: 0; font-size: 1.05rem; letter-spacing: 0.3px; }
+  .brand-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand-logo { display: block; height: 36px; width: auto; flex: 0 0 auto; border-radius: 7px; }
   .badge {
     font-size: 0.78rem; padding: 4px 10px; border-radius: 999px;
     background: rgba(56,189,248,0.14); color: var(--accent); border: 1px solid rgba(56,189,248,0.35);
@@ -158,7 +166,10 @@ _DEFAULT_HTML = r"""<!DOCTYPE html>
 </head>
 <body>
 <header>
-  <h1>MiLLM-Studio v1.2 · Modo Offline (NumPy, 0 PyTorch)</h1>
+  <div class="brand-row">
+    <img class="brand-logo" src="/assets/logo-mark.png" alt="" width="59" height="36" />
+    <h1>MiLLM-Studio v1.2 · Modo Offline (NumPy, 0 PyTorch)</h1>
+  </div>
   <span id="statusBadge" class="badge">Cargando estado...</span>
 </header>
 <div class="controls">
@@ -507,6 +518,23 @@ def make_handler(app_state: WebUIAppState):
             path = self.path.split("?", 1)[0]
             if self.headers.get("Host") and not self._host_is_local():
                 self._send_json(403, {"error": "Host no permitido."})
+                return
+            asset = _PACKAGE_ASSETS.get(path)
+            if asset is not None:
+                filename, content_type = asset
+                try:
+                    with open(os.path.join(_PACKAGE_ASSETS_DIR, filename), "rb") as fh:
+                        body = fh.read()
+                except OSError:
+                    self._send_json(404, {"error": "Recurso no encontrado."})
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "public, max-age=3600")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(body)
                 return
             if path == "/":
                 body = _DEFAULT_HTML.encode("utf-8")

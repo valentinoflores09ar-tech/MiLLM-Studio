@@ -4,7 +4,7 @@
 Objetivo:
     Orquestar `python -m millm_studio data` con perfil `v2` (FineWeb-2 spa_Latn +
     Wikipedia ES + UltraChat/SmolTalk ES + OASST1/2 ES + SpanishCasualChat + codigo)
-    y reserva deterministica held-out (`--val_mb`, default 2.0 MB) para medir
+    y reserva deterministica held-out (`--val_mb`, default 4.0 MB; `--wiki_mb`, default 320 MB) para medir
     val_bpb y val_ppl sin fuga entre train y validacion.
 
 Base requerida:
@@ -41,9 +41,9 @@ def main() -> int:
     parser = common.make_parser("25 - Dataset v2 en espanol + codigo con split held-out (val_bpb).")
     parser.add_argument("--work_dir", default="/content/mi_llm", help="Carpeta de trabajo destino.")
     parser.add_argument("--profile", choices=["v1", "v2"], default="v2", help="Perfil de fuentes (default v2).")
-    parser.add_argument("--wiki_mb", type=int, default=220, help="MB objetivo de texto ES base (default 220).")
+    parser.add_argument("--wiki_mb", type=int, default=320, help="MB objetivo de texto ES base (default 320).")
     parser.add_argument("--vocab_size", type=int, default=16384, help="Tamano del vocabulario BPE (default 16384).")
-    parser.add_argument("--val_mb", type=float, default=2.0, help="MB reservados como held-out (0 = desactivar; default 2.0).")
+    parser.add_argument("--val_mb", type=float, default=4.0, help="MB reservados como held-out (0 = desactivar; default 4.0).")
     parser.add_argument("--custom_jsonl", default="", help="Opcional: JSONL propio {user, assistant} para sumar al dataset.")
     common.add_dry_run(parser)
     args, _ = parser.parse_known_args()

@@ -1,6 +1,16 @@
 pub mod auth;
 pub mod colab_sync;
+pub mod compute;
+pub mod copilot;
 pub mod engine;
+pub mod gguf;
 pub mod merger;
 pub mod models;
+pub mod native_engine;
+pub mod pairing;
+pub mod quant;
+pub mod runs;
+pub mod sampler;
+pub mod secrets;
 pub mod server;
+pub mod update_check;

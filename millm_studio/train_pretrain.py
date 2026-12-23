@@ -1,11 +1,38 @@
 """Pre-entrenamiento desde cero con memmap uint16, Muon+AdamW, QK-Norm y z-Loss."""
 
 import argparse
+from contextlib import nullcontext
 from dataclasses import asdict
 import glob
 import math
 import os
 import time
+
+
+def _evaluate_val_torch_cpu_safe(evaluate_val_torch, device, *args, **kwargs):
+    """Llama a evaluate_val_torch sin el autocast CUDA que falla en wheels CPU-only.
+
+    `metrics.evaluate_val_torch` usa `torch.amp.autocast("cuda", enabled=False)`; en PyTorch
+    CPU-only eso lanza RuntimeError antes de mirar `enabled`. En CPU neutralizamos solo ese
+    contexto durante la evaluación (sin tocar metrics.py).
+    """
+    import torch
+
+    if str(device).startswith("cuda"):
+        return evaluate_val_torch(*args, **kwargs)
+    amp_mod = torch.amp
+    orig_autocast = amp_mod.autocast
+
+    def _safe_autocast(device_type, *a, **kw):
+        if str(device_type).startswith("cuda"):
+            return nullcontext()
+        return orig_autocast(device_type, *a, **kw)
+
+    amp_mod.autocast = _safe_autocast
+    try:
+        return evaluate_val_torch(*args, **kwargs)
+    finally:
+        amp_mod.autocast = orig_autocast
 
 
 def cosine_scale(step: int, total_steps: int, warmup_steps: int, min_ratio: float = 0.1) -> float:
@@ -112,6 +139,7 @@ def run_pretrain(args):
                     val_tok = Tokenizer.from_file(tok_path)
                 except Exception:
                     val_tok = None
+    orig_ctx = getattr(args, "original_max_position_embeddings", None)
     cfg = MiLLMConfig(
         vocab_size=args.vocab_size,
         hidden_size=args.hidden_size,
@@ -128,6 +156,7 @@ def run_pretrain(args):
         num_experts_per_tok=int(getattr(args, "num_experts_per_tok", 2)),
         moe_aux_loss_weight=float(getattr(args, "moe_aux_loss_weight", 0.01)),
         rope_scaling_type=str(getattr(args, "rope_scaling_type", "linear")),
+        original_max_position_embeddings=(int(orig_ctx) if orig_ctx is not None else None),
     )
     raw_model = MiLLM(cfg).to(device)
     raw_model.gradient_checkpointing = bool(getattr(args, "grad_checkpoint", False))
@@ -209,7 +238,11 @@ def run_pretrain(args):
             seqs = np.stack([tokens[b * args.seq_len : (b + 1) * args.seq_len] for b in blk_ids]).astype(np.int64)
             x = torch.from_numpy(seqs).to(device, non_blocking=True)
 
-            with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=(device == "cuda")):
+            if device == "cuda":
+                amp_ctx = torch.amp.autocast("cuda", dtype=amp_dtype)
+            else:
+                amp_ctx = nullcontext()
+            with amp_ctx:
                 _, loss, _ = model(x, labels=x)
             scaler.scale(loss / args.grad_accum).backward()
             step_loss += float(loss.detach().item()) / args.grad_accum
@@ -259,7 +292,9 @@ def run_pretrain(args):
             and val_tokens is not None
             and (global_step % eval_every == 0 or global_step == args.target_steps)
         ):
-            val_res = evaluate_val_torch(
+            val_res = _evaluate_val_torch_cpu_safe(
+                evaluate_val_torch,
+                device,
                 raw_model,
                 val_tokens,
                 args.seq_len,
@@ -400,6 +435,12 @@ def main(argv=None):
         choices=["linear", "yarn"],
         default="linear",
         help="Tipo de escalado RoPE para contexto largo ('linear' o 'yarn').",
+    )
+    parser.add_argument(
+        "--original_max_position_embeddings",
+        type=int,
+        default=None,
+        help="Contexto original para el cálculo YaRN (default: seq_len / rope_scaling_factor).",
     )
     parser.add_argument(
         "--num_experts",

@@ -100,7 +100,9 @@ pub fn load_key_store(path: &Path) -> Result<KeyStoreFile, AuthError> {
 
 pub fn save_key_store(path: &Path, store: &KeyStoreFile) -> Result<(), AuthError> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
     }
     let tmp = path.with_extension("json.tmp");
     let body = serde_json::to_string_pretty(store)?;
@@ -134,21 +136,63 @@ pub fn is_allowed_host(host_header: Option<&str>, allow_lan: bool) -> bool {
         return false;
     };
     let h = raw.trim().to_ascii_lowercase();
-    if h.is_empty() {
+    if h.is_empty()
+        || h.contains('@')
+        || h.contains('/')
+        || h.contains('\\')
+        || h.chars().any(char::is_whitespace)
+    {
         return false;
     }
     let host_only = if h.starts_with('[') {
-        match h.find(']') {
-            Some(end) => &h[..=end],
-            None => return false,
+        let Some(end) = h.find(']') else {
+            return false;
+        };
+        let after = &h[end + 1..];
+        if !after.is_empty() {
+            let Some(port) = after.strip_prefix(':') else {
+                return false;
+            };
+            if port.is_empty() || port.parse::<u16>().is_err() {
+                return false;
+            }
         }
-    } else if let Some((left, _port)) = h.split_once(':') {
+        &h[..=end]
+    } else if let Some((left, port)) = h.split_once(':') {
+        if port.is_empty() || port.parse::<u16>().is_err() {
+            return false;
+        }
         left
     } else {
         &h
     };
     matches!(host_only, "localhost" | "127.0.0.1" | "[::1]")
 }
+
+/// Valida que un nombre de archivo de salida sea un unico componente seguro (sin subcarpetas,
+/// traversal ni prefijos de unidad de Windows como `C:evil.safetensors`).
+pub fn is_safe_single_filename(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains(':')
+        || trimmed.contains('\0')
+        || trimmed.contains("..")
+    {
+        return false;
+    }
+    let mut comps = Path::new(trimmed).components();
+    matches!(comps.next(), Some(std::path::Component::Normal(_))) && comps.next().is_none()
+}
+
+/// Origenes HTTPS confiables de MiLLM-Web que pueden conectarse por loopback al `.exe`.
+pub const TRUSTED_WEB_ORIGINS: [&str; 2] = [
+    "https://millm-studio-web.web.app",
+    "https://millm-studio-web.firebaseapp.com",
+];
 
 pub fn is_allowed_origin(origin_header: Option<&str>, allow_lan: bool) -> bool {
     let Some(raw) = origin_header else {
@@ -158,16 +202,18 @@ pub fn is_allowed_origin(origin_header: Option<&str>, allow_lan: bool) -> bool {
     if allow_lan {
         return true;
     }
-    let low = raw.trim().to_ascii_lowercase();
+    let low = raw.trim().trim_end_matches('/').to_ascii_lowercase();
+    if TRUSTED_WEB_ORIGINS.contains(&low.as_str()) {
+        return true;
+    }
     let without_scheme = low
         .strip_prefix("http://")
         .or_else(|| low.strip_prefix("https://"))
         .unwrap_or("");
-    if without_scheme.is_empty() {
+    if without_scheme.is_empty() || without_scheme.contains('/') || without_scheme.contains('@') {
         return false;
     }
-    let host_port = without_scheme.split('/').next().unwrap_or("");
-    is_allowed_host(Some(host_port), false)
+    is_allowed_host(Some(without_scheme), false)
 }
 
 /// Resuelve y valida una ruta relativa o absoluta garantizando que viva dentro de `models_dir`.
@@ -197,11 +243,7 @@ pub fn resolve_model_path(models_dir: &Path, requested: &str) -> Result<PathBuf,
 /// Valida un nombre de archivo de salida (nuevo) para escribir dentro de `models_dir`.
 pub fn resolve_output_path(models_dir: &Path, filename: &str) -> Result<PathBuf, AuthError> {
     let trimmed = filename.trim();
-    if trimmed.is_empty()
-        || trimmed.contains('/')
-        || trimmed.contains('\\')
-        || trimmed.contains("..")
-    {
+    if !is_safe_single_filename(trimmed) {
         return Err(AuthError::InvalidPath(format!(
             "Nombre de salida invalido: '{filename}'"
         )));
@@ -236,10 +278,25 @@ mod tests {
         assert!(is_allowed_host(Some("localhost:7860"), false));
         assert!(is_allowed_host(Some("[::1]:7860"), false));
         assert!(!is_allowed_host(Some("evil.attacker.com:7860"), false));
+        assert!(!is_allowed_host(Some("localhost:7860@evil.com"), false));
+        assert!(!is_allowed_host(Some("localhost:notaport"), false));
+        assert!(!is_allowed_host(Some("[::1]:notaport"), false));
         assert!(!is_allowed_host(None, false));
 
         assert!(is_allowed_origin(Some("http://127.0.0.1:7860"), false));
         assert!(is_allowed_origin(Some("http://localhost:3000"), false));
+        assert!(is_allowed_origin(
+            Some("https://millm-studio-web.web.app"),
+            false
+        ));
+        assert!(!is_allowed_origin(
+            Some("https://millm-studio-web.web.app.evil.com"),
+            false
+        ));
+        assert!(!is_allowed_origin(
+            Some("http://millm-studio-web.web.app"),
+            false
+        ));
         assert!(!is_allowed_origin(Some("https://evil.com"), false));
     }
 
@@ -256,6 +313,7 @@ mod tests {
         assert!(resolve_model_path(&models, "demo.gguf").is_ok());
         assert!(resolve_model_path(&models, "../secret.txt").is_err());
         assert!(resolve_output_path(&models, "../evil.safetensors").is_err());
+        assert!(resolve_output_path(&models, "C:evil.safetensors").is_err());
         assert!(resolve_output_path(&models, "merged.safetensors").is_ok());
     }
 }

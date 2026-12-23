@@ -7,8 +7,20 @@ Mapeo de arquitectura para compatibilidad con llama.cpp:
   - `use_qk_norm=True` (MiLLM v2+): exporta como arquitectura `"qwen3"`, incluyendo los tensores
     `blk.{i}.attn_q_norm.weight` y `blk.{i}.attn_k_norm.weight`; `"qwen3"` en llama.cpp usa
     nativamente `LLAMA_ROPE_TYPE_NEOX`, coincidente con `rotate_half` de MiLLM.
-  - Si `rope_scaling_factor > 1.0`, agrega `*.rope.scaling.type="linear"`, `*.rope.scaling.factor`
-    y `*.rope.scaling.original_context_length`.
+  - SparseMoE (`num_experts > 0`, requiere `use_qk_norm=True`): exporta como `"qwen3moe"` con
+    `blk.{i}.ffn_gate_inp.weight` (router `[n_expert, hidden]`), expertos apilados
+    `ffn_gate_exps`/`ffn_up_exps` `[n_expert, n_ff, hidden]` y `ffn_down_exps`
+    `[n_expert, hidden, n_ff]` (GGUF invierte las dimensiones), más `*.expert_count`,
+    `*.expert_used_count` y `*.expert_feed_forward_length`. llama.cpp no tiene una arquitectura
+    MoE sin QK-Norm ni expertos compartidos equivalente, por eso se rechaza `num_experts > 0`
+    con `use_qk_norm=False`.
+  - Si `rope_scaling_factor > 1.0`, agrega `*.rope.scaling.type` (`"linear"` o `"yarn"` según
+    `rope_scaling_type`), `*.rope.scaling.factor` y `*.rope.scaling.original_context_length`
+    (desde `original_max_position_embeddings` o `round(max_position_embeddings / factor)`).
+    Para YaRN agrega además `*.rope.scaling.yarn_ext_factor=1.0`, `yarn_beta_fast=32.0`,
+    `yarn_beta_slow=1.0` y `yarn_attn_factor=0.1*ln(factor)+1.0` (el mismo `mscale` de
+    `precompute_rope`; con `ext_factor=1.0` llama.cpp deriva ese valor de `factor` y aplica
+    `attn_factor=1.0` por defecto, por lo que el resultado efectivo coincide).
 """
 
 import argparse
@@ -38,18 +50,21 @@ GGUF_TYPE_FLOAT64 = 12
 
 GGML_TYPE_F32 = 0
 GGML_TYPE_F16 = 1
+GGML_TYPE_Q4_0 = 2
 GGML_TYPE_Q8_0 = 8
 
 GGML_TYPE_NAMES = {
     GGML_TYPE_F32: "F32",
     GGML_TYPE_F16: "F16",
+    GGML_TYPE_Q4_0: "Q4_0",
     GGML_TYPE_Q8_0: "Q8_0",
 }
 
-SUPPORTED_QUANTS = ("f32", "f16", "q8_0")
+SUPPORTED_QUANTS = ("f32", "f16", "q8_0", "q4_0")
 _FILE_TYPE_BY_QUANT = {
     "f32": 0,   # LLAMA_FTYPE_ALL_F32
     "f16": 1,   # LLAMA_FTYPE_MOSTLY_F16
+    "q4_0": 2,  # LLAMA_FTYPE_MOSTLY_Q4_0
     "q8_0": 7,  # LLAMA_FTYPE_MOSTLY_Q8_0
 }
 _SPECIAL_CONTROL_TOKENS = frozenset(
@@ -197,6 +212,10 @@ def _resolve_ggml_type(arr: Any, quant: str) -> int:
         if arr.shape[-1] % 32 == 0:
             return GGML_TYPE_Q8_0
         return GGML_TYPE_F16
+    if quant == "q4_0":
+        if arr.shape[-1] % 32 == 0:
+            return GGML_TYPE_Q4_0
+        return GGML_TYPE_F16
     raise ValueError(f"Cuantización no soportada: {quant!r}. Usa {SUPPORTED_QUANTS}.")
 
 
@@ -209,6 +228,10 @@ def _ggml_tensor_nbytes(numel: int, ggml_type: int) -> int:
         if numel % 32 != 0:
             raise ValueError(f"Q8_0 requiere cantidad de elementos múltiplo de 32 (recibido: {numel}).")
         return (numel // 32) * 34
+    if ggml_type == GGML_TYPE_Q4_0:
+        if numel % 32 != 0:
+            raise ValueError(f"Q4_0 requiere cantidad de elementos múltiplo de 32 (recibido: {numel}).")
+        return (numel // 32) * 18
     raise ValueError(f"Tipo GGML no soportado: {ggml_type!r}.")
 
 
@@ -231,6 +254,25 @@ def _encode_tensor_bytes(arr: Any, ggml_type: int, np_mod: Any) -> bytes:
         packed["d"] = d.astype("<f2")
         packed["qs"] = qs
         return packed.tobytes()
+    if ggml_type == GGML_TYPE_Q4_0:
+        f32 = np_mod.ascontiguousarray(arr, dtype=np_mod.float32)
+        blocks = f32.reshape(-1, 32)
+        amax = np_mod.max(np_mod.abs(blocks), axis=1)
+        d = (amax / np_mod.float32(7.0)).astype(np_mod.float16)
+        d_f32 = d.astype(np_mod.float32)
+        safe_d = np_mod.where(d_f32 > 0.0, d_f32, np_mod.float32(1.0))
+        inv_d = np_mod.where(d_f32 > 0.0, np_mod.float32(1.0) / safe_d, np_mod.float32(0.0))[:, None]
+        q = (np_mod.rint(blocks * inv_d).clip(-8, 7).astype(np_mod.int8) + np_mod.int8(8)).astype(
+            np_mod.uint8
+        )
+        # 16 bytes por bloque: nibble bajo = elementos 0..15, nibble alto = 16..31.
+        qs = q[:, :16] | np_mod.left_shift(q[:, 16:], 4)
+        qs = np_mod.ascontiguousarray(qs, dtype=np_mod.uint8)
+        q4_dtype = np_mod.dtype([("d", "<f2"), ("qs", "u1", (16,))])
+        packed = np_mod.empty(blocks.shape[0], dtype=q4_dtype)
+        packed["d"] = d.astype("<f2")
+        packed["qs"] = qs
+        return packed.tobytes()
     raise ValueError(f"Tipo GGML no soportado: {ggml_type!r}.")
 
 
@@ -239,48 +281,105 @@ def _collect_ordered_tensors(
     state: Dict[str, Any],
     use_qk_norm: bool,
 ) -> List[Tuple[str, Any]]:
+    import numpy as np
+
     num_layers = int(cfg["num_hidden_layers"])
-    required: List[Tuple[str, str]] = [
-        ("token_embd.weight", "embed_tokens.weight"),
-        ("output_norm.weight", "norm.weight"),
+    num_experts = int(cfg.get("num_experts", 0) or 0)
+    hidden_size = cfg.get("hidden_size")
+    intermediate_size = cfg.get("intermediate_size")
+
+    def _get(pt_name: str) -> Any:
+        if pt_name not in state:
+            raise ValueError(f"Falta el tensor requerido '{pt_name}' en el checkpoint para exportar GGUF.")
+        return state[pt_name]
+
+    ordered: List[Tuple[str, Any]] = [
+        ("token_embd.weight", _get("embed_tokens.weight")),
+        ("output_norm.weight", _get("norm.weight")),
+        (
+            "output.weight",
+            _get("lm_head.weight" if "lm_head.weight" in state else "embed_tokens.weight"),
+        ),
     ]
-    if "lm_head.weight" in state:
-        required.append(("output.weight", "lm_head.weight"))
-    else:
-        required.append(("output.weight", "embed_tokens.weight"))
 
     for i in range(num_layers):
         p = f"layers.{i}."
-        required.extend(
+        ordered.extend(
             [
-                (f"blk.{i}.attn_norm.weight", f"{p}input_norm.weight"),
-                (f"blk.{i}.attn_q.weight", f"{p}attn.q_proj.weight"),
-                (f"blk.{i}.attn_k.weight", f"{p}attn.k_proj.weight"),
-                (f"blk.{i}.attn_v.weight", f"{p}attn.v_proj.weight"),
-                (f"blk.{i}.attn_output.weight", f"{p}attn.o_proj.weight"),
+                (f"blk.{i}.attn_norm.weight", _get(f"{p}input_norm.weight")),
+                (f"blk.{i}.attn_q.weight", _get(f"{p}attn.q_proj.weight")),
+                (f"blk.{i}.attn_k.weight", _get(f"{p}attn.k_proj.weight")),
+                (f"blk.{i}.attn_v.weight", _get(f"{p}attn.v_proj.weight")),
+                (f"blk.{i}.attn_output.weight", _get(f"{p}attn.o_proj.weight")),
             ]
         )
         if use_qk_norm:
-            required.extend(
+            ordered.extend(
                 [
-                    (f"blk.{i}.attn_q_norm.weight", f"{p}attn.q_norm.weight"),
-                    (f"blk.{i}.attn_k_norm.weight", f"{p}attn.k_norm.weight"),
+                    (f"blk.{i}.attn_q_norm.weight", _get(f"{p}attn.q_norm.weight")),
+                    (f"blk.{i}.attn_k_norm.weight", _get(f"{p}attn.k_norm.weight")),
                 ]
             )
-        required.extend(
-            [
-                (f"blk.{i}.ffn_norm.weight", f"{p}post_attn_norm.weight"),
-                (f"blk.{i}.ffn_gate.weight", f"{p}mlp.gate_proj.weight"),
-                (f"blk.{i}.ffn_up.weight", f"{p}mlp.up_proj.weight"),
-                (f"blk.{i}.ffn_down.weight", f"{p}mlp.down_proj.weight"),
-            ]
-        )
+        ordered.append((f"blk.{i}.ffn_norm.weight", _get(f"{p}post_attn_norm.weight")))
 
-    ordered: List[Tuple[str, Any]] = []
-    for gguf_name, pt_name in required:
-        if pt_name not in state:
-            raise ValueError(f"Falta el tensor requerido '{pt_name}' en el checkpoint para exportar GGUF.")
-        ordered.append((gguf_name, state[pt_name]))
+        if num_experts > 0:
+            gate_inp = _get(f"{p}mlp.gate.weight")
+            if getattr(gate_inp, "ndim", None) != 2:
+                raise ValueError(
+                    f"El router '{p}mlp.gate.weight' debe ser 2-D para exportar MoE "
+                    f"(recibido: {getattr(gate_inp, 'shape', None)!r})."
+                )
+            if int(gate_inp.shape[0]) != num_experts or (
+                hidden_size is not None and int(gate_inp.shape[1]) != int(hidden_size)
+            ):
+                raise ValueError(
+                    f"Forma inválida para '{p}mlp.gate.weight': {tuple(gate_inp.shape)!r}; "
+                    f"se esperaba ({num_experts}, {hidden_size})."
+                )
+            gate_experts: List[Any] = []
+            up_experts: List[Any] = []
+            down_experts: List[Any] = []
+            for e in range(num_experts):
+                ep = f"{p}mlp.experts.{e}."
+                for w_name, is_down, bucket in (
+                    ("gate_proj.weight", False, gate_experts),
+                    ("up_proj.weight", False, up_experts),
+                    ("down_proj.weight", True, down_experts),
+                ):
+                    w_arr = _get(ep + w_name)
+                    if getattr(w_arr, "ndim", None) != 2:
+                        raise ValueError(
+                            f"El tensor '{ep}{w_name}' debe ser 2-D para apilar expertos "
+                            f"(recibido: {getattr(w_arr, 'shape', None)!r})."
+                        )
+                    if hidden_size is not None and intermediate_size is not None:
+                        expected = (
+                            (int(hidden_size), int(intermediate_size))
+                            if is_down
+                            else (int(intermediate_size), int(hidden_size))
+                        )
+                        if tuple(int(d) for d in w_arr.shape) != expected:
+                            raise ValueError(
+                                f"Forma inválida para '{ep}{w_name}': {tuple(w_arr.shape)!r}; "
+                                f"se esperaba {expected}."
+                            )
+                    bucket.append(w_arr)
+            ordered.extend(
+                [
+                    (f"blk.{i}.ffn_gate_inp.weight", gate_inp),
+                    (f"blk.{i}.ffn_gate_exps.weight", np.stack(gate_experts, axis=0)),
+                    (f"blk.{i}.ffn_up_exps.weight", np.stack(up_experts, axis=0)),
+                    (f"blk.{i}.ffn_down_exps.weight", np.stack(down_experts, axis=0)),
+                ]
+            )
+        else:
+            ordered.extend(
+                [
+                    (f"blk.{i}.ffn_gate.weight", _get(f"{p}mlp.gate_proj.weight")),
+                    (f"blk.{i}.ffn_up.weight", _get(f"{p}mlp.up_proj.weight")),
+                    (f"blk.{i}.ffn_down.weight", _get(f"{p}mlp.down_proj.weight")),
+                ]
+            )
     return ordered
 
 
@@ -322,7 +421,11 @@ def export_gguf(
             "intermediate_size",
             state["layers.0.mlp.gate_proj.weight"].shape[0]
             if "layers.0.mlp.gate_proj.weight" in state
-            else 1728,
+            else (
+                state["layers.0.mlp.experts.0.gate_proj.weight"].shape[0]
+                if "layers.0.mlp.experts.0.gate_proj.weight" in state
+                else 1728
+            ),
         )
     )
     max_pos = int(cfg.get("max_position_embeddings", 512))
@@ -339,7 +442,50 @@ def export_gguf(
     use_qk_norm = bool(
         cfg.get("use_qk_norm", any(k.endswith(".attn.q_norm.weight") for k in state))
     )
-    arch = "qwen3" if use_qk_norm else "llama"
+    raw_num_experts = cfg.get("num_experts", 0) or 0
+    if isinstance(raw_num_experts, bool):
+        raise ValueError(f"num_experts inválido en la configuración: {raw_num_experts!r}.")
+    try:
+        num_experts = int(raw_num_experts)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"num_experts inválido en la configuración: {raw_num_experts!r}.") from exc
+    if num_experts < 0:
+        raise ValueError(f"num_experts debe ser >= 0, recibido {num_experts}.")
+    raw_topk = cfg.get("num_experts_per_tok", 2)
+    if raw_topk is None:
+        raw_topk = 2
+    if isinstance(raw_topk, bool):
+        raise ValueError(f"num_experts_per_tok inválido en la configuración: {raw_topk!r}.")
+    try:
+        num_experts_per_tok = int(raw_topk)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"num_experts_per_tok inválido en la configuración: {raw_topk!r}.") from exc
+    if num_experts > 0:
+        if not use_qk_norm:
+            raise ValueError(
+                "No se puede exportar SparseMoE (num_experts > 0) con use_qk_norm=False a GGUF: "
+                "llama.cpp no tiene una arquitectura MoE compatible sin QK-Norm y expertos "
+                "compartidos. Usa un checkpoint con use_qk_norm=True (MiLLM v3)."
+            )
+        if num_experts_per_tok < 1 or num_experts_per_tok > num_experts:
+            raise ValueError(
+                f"num_experts_per_tok inválido ({num_experts_per_tok}) para num_experts={num_experts}."
+            )
+        arch = "qwen3moe"
+    else:
+        arch = "qwen3" if use_qk_norm else "llama"
+    rope_scaling_type = str(cfg.get("rope_scaling_type", "linear")).strip().lower()
+    if rope_scaling_type not in ("linear", "yarn"):
+        raise ValueError(
+            f"rope_scaling_type inválido: {cfg.get('rope_scaling_type')!r} (se esperaba 'linear' o 'yarn')."
+        )
+    raw_orig_ctx = cfg.get("original_max_position_embeddings")
+    if raw_orig_ctx is not None and (
+        isinstance(raw_orig_ctx, bool) or not isinstance(raw_orig_ctx, int) or raw_orig_ctx <= 0
+    ):
+        raise ValueError(
+            f"original_max_position_embeddings inválido: {raw_orig_ctx!r} (entero positivo esperado)."
+        )
     resolved_name = model_name or (os.path.splitext(os.path.basename(ckpt_str))[0] or "MiLLM-ES")
 
     norm_cfg = dict(cfg)
@@ -365,14 +511,36 @@ def export_gguf(
         (f"{arch}.rope.dimension_count", GGUF_TYPE_UINT32, head_dim),
         (f"{arch}.rope.freq_base", GGUF_TYPE_FLOAT32, rope_theta),
     ]
-    if rope_scaling_factor > 1.0:
+    if num_experts > 0:
         kv_entries.extend(
             [
-                (f"{arch}.rope.scaling.type", GGUF_TYPE_STRING, "linear"),
-                (f"{arch}.rope.scaling.factor", GGUF_TYPE_FLOAT32, rope_scaling_factor),
-                (f"{arch}.rope.scaling.original_context_length", GGUF_TYPE_UINT32, max_pos),
+                (f"{arch}.expert_count", GGUF_TYPE_UINT32, num_experts),
+                (f"{arch}.expert_used_count", GGUF_TYPE_UINT32, num_experts_per_tok),
+                (f"{arch}.expert_feed_forward_length", GGUF_TYPE_UINT32, intermediate_size),
             ]
         )
+    if rope_scaling_factor > 1.0:
+        if raw_orig_ctx is not None:
+            orig_ctx = int(raw_orig_ctx)
+        else:
+            orig_ctx = max(1, int(round(max_pos / rope_scaling_factor)))
+        kv_entries.extend(
+            [
+                (f"{arch}.rope.scaling.type", GGUF_TYPE_STRING, rope_scaling_type),
+                (f"{arch}.rope.scaling.factor", GGUF_TYPE_FLOAT32, rope_scaling_factor),
+                (f"{arch}.rope.scaling.original_context_length", GGUF_TYPE_UINT32, orig_ctx),
+            ]
+        )
+        if rope_scaling_type == "yarn":
+            mscale = 0.1 * math.log(rope_scaling_factor) + 1.0
+            kv_entries.extend(
+                [
+                    (f"{arch}.rope.scaling.yarn_ext_factor", GGUF_TYPE_FLOAT32, 1.0),
+                    (f"{arch}.rope.scaling.yarn_beta_fast", GGUF_TYPE_FLOAT32, 32.0),
+                    (f"{arch}.rope.scaling.yarn_beta_slow", GGUF_TYPE_FLOAT32, 1.0),
+                    (f"{arch}.rope.scaling.yarn_attn_factor", GGUF_TYPE_FLOAT32, mscale),
+                ]
+            )
 
     kv_entries.extend(
         [

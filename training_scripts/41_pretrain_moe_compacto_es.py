@@ -98,6 +98,12 @@ def main() -> int:
     parser.add_argument("--num_experts", type=int, default=None, help="Sobreescribe la cantidad de expertos por capa (default 8).")
     parser.add_argument("--num_experts_per_tok", type=int, default=None, help="Expertos activos por token top-k (default 2).")
     parser.add_argument("--moe_aux_loss_weight", type=float, default=0.01, help="Peso de la perdida auxiliar Switch (default 0.01).")
+    parser.add_argument(
+        "--original_max_position_embeddings",
+        type=int,
+        default=None,
+        help="Contexto original para el calculo YaRN de RoPE (opcional, debe ser entero positivo).",
+    )
     parser.add_argument("--optimizer", choices=["muon", "adamw"], default="muon")
     parser.add_argument("--target_steps", type=int, default=3000)
     parser.add_argument("--total_steps", type=int, default=12000)
@@ -128,6 +134,8 @@ def main() -> int:
         common.fail("--num_experts_per_tok debe estar en [1, --num_experts].")
     if not math.isfinite(args.moe_aux_loss_weight) or args.moe_aux_loss_weight < 0.0:
         common.fail("--moe_aux_loss_weight debe ser finito y >= 0.0.")
+    if args.original_max_position_embeddings is not None and args.original_max_position_embeddings <= 0:
+        common.fail("--original_max_position_embeddings debe ser un entero positivo.")
     if args.target_steps < 1 or args.total_steps < args.target_steps:
         common.fail("--target_steps debe ser >= 1 y --total_steps >= --target_steps.")
     if args.eval_every < 0 or args.eval_blocks < 1 or args.chunk_mb < 0:
@@ -193,6 +201,8 @@ def main() -> int:
         "--dtype", str(args.dtype),
         "--chunk_mb", str(args.chunk_mb),
     ]
+    if args.original_max_position_embeddings is not None:
+        cmd.extend(["--original_max_position_embeddings", str(args.original_max_position_embeddings)])
     if not args.no_grad_checkpoint:
         cmd.append("--grad_checkpoint")
     if args.compile:

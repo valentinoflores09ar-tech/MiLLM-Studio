@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MiLLM-Studio v2.0 — Laboratorio Local</title>
+  <link rel="icon" href="/assets/favicon.ico" sizes="any" />
   <style>
     :root {
       --bg: #0b0f17;
@@ -37,6 +38,8 @@
     }
     .brand { font-weight: 700; font-size: 1.05rem; letter-spacing: 0.3px; }
     .brand span { color: var(--accent); }
+    .brand-block { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .brand-logo { display: block; height: 40px; width: auto; flex: 0 0 auto; border-radius: 8px; }
     .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
     .tab-btn {
       background: var(--panel-2);
@@ -117,20 +120,41 @@
     pre { background: #090d14; border: 1px solid var(--border); border-radius: 6px; padding: 10px; overflow-x: auto; font-size: 0.85rem; }
     svg.chart { width: 100%; height: 210px; background: #090d14; border: 1px solid var(--border); border-radius: 8px; }
     .status-line { font-size: 0.82rem; color: var(--muted); }
+    .update-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+    .btn-sm { padding: 4px 9px; font-size: 0.8rem; }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    #updateStatus a { color: var(--accent); }
+    .card-box { background: #0d131d; border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+    .confirm-box { background: rgba(245, 158, 11, 0.10); border: 1px solid var(--warn); border-radius: 8px; padding: 12px; margin-bottom: 12px; display: none; }
+    .pair-code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 2.2rem; letter-spacing: 0.35rem; font-weight: 700; color: var(--accent); margin: 8px 0; }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .pill { padding: 3px 8px; border-radius: 999px; font-size: 0.76rem; border: 1px solid var(--border); background: var(--panel-2); }
+    .pill.green { border-color: rgba(34, 197, 94, 0.45); color: #4ade80; }
+    .pill.yellow { border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
+    button.danger { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.5); border-radius: 6px; padding: 8px 12px; cursor: pointer; }
   </style>
 </head>
 <body>
   <header>
-    <div>
-      <div class="brand">MiLLM-Studio <span>v2.0 Rust</span></div>
-      <div class="status-line" id="healthLine">Conectando a 127.0.0.1...</div>
+    <div class="brand-block">
+      <img class="brand-logo" src="/assets/logo-mark.png" alt="" width="65" height="40" />
+      <div>
+        <div class="brand">MiLLM-Studio <span>v2.0 Rust</span></div>
+        <div class="status-line" id="healthLine">Conectando a 127.0.0.1...</div>
+        <div class="update-row">
+          <button class="secondary btn-sm" id="checkUpdateBtn" type="button">Buscar actualización</button>
+          <span class="status-line" id="updateStatus" aria-live="polite"></span>
+        </div>
+      </div>
     </div>
     <nav class="tabs">
       <button class="tab-btn active" data-tab="chat">Chat + X-Ray</button>
+      <button class="tab-btn" data-tab="copilot">Copiloto BYOK</button>
       <button class="tab-btn" data-tab="compare">Split Compare</button>
-      <button class="tab-btn" data-tab="models">Modelos (4 GB)</button>
+      <button class="tab-btn" data-tab="models">Modelos y Hardware</button>
       <button class="tab-btn" data-tab="merge">Merge Streaming</button>
       <button class="tab-btn" data-tab="colab">Colab Sync</button>
+      <button class="tab-btn" data-tab="pairing">Vincular Web</button>
       <button class="tab-btn" data-tab="keys">API Keys</button>
     </nav>
   </header>
@@ -168,6 +192,64 @@
       <div id="xrayPanel"></div>
     </section>
 
+    <section id="tab-copilot" class="panel">
+      <div class="card-box">
+        <div class="row" style="align-items:flex-end;">
+          <div class="col">
+            <label>Proveedor BYOK</label>
+            <select id="copilotProvider">
+              <option value="openai">OpenAI (compatible)</option>
+              <option value="gemini">Google Gemini</option>
+              <option value="deepseek">DeepSeek</option>
+              <option value="openrouter">OpenRouter</option>
+              <option value="ollama">Ollama / Local (:11434)</option>
+            </select>
+          </div>
+          <div class="col">
+            <label>Modelo</label>
+            <input id="copilotModel" value="gpt-4o-mini" placeholder="gpt-4o-mini / gemini-2.5-flash" />
+          </div>
+          <div class="col">
+            <label>Base URL opcional (https:// o localhost)</label>
+            <input id="copilotBaseUrl" placeholder="Opcional (usa URL oficial por defecto)" />
+          </div>
+        </div>
+        <div class="row" style="align-items:flex-end;">
+          <div class="col">
+            <label>API Key (solo escritura — guardada en almacen seguro, nunca se muestra)</label>
+            <input id="copilotKeyInput" type="password" autocomplete="off" placeholder="Pega tu API key aqui..." />
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="primary" id="saveCopilotKeyBtn" type="button">Guardar key</button>
+            <button class="danger" id="deleteCopilotKeyBtn" type="button">Borrar key</button>
+          </div>
+        </div>
+        <div class="status-line" id="copilotStatusLine">Cargando estado del Copiloto...</div>
+        <div class="pill-row" id="copilotToolsRow"></div>
+      </div>
+
+      <div class="confirm-box" id="copilotConfirmBox">
+        <strong id="confirmTitle">Accion pendiente de confirmacion</strong>
+        <p id="confirmSummary" style="margin:6px 0;"></p>
+        <pre id="confirmArgs"></pre>
+        <div class="row" style="margin-top:8px;margin-bottom:0;">
+          <button class="primary" id="confirmApproveBtn" type="button">Aprobar y ejecutar</button>
+          <button class="danger" id="confirmRejectBtn" type="button">Rechazar</button>
+        </div>
+      </div>
+
+      <div class="chat-log" id="copilotLog"></div>
+      <div class="row">
+        <div class="col">
+          <textarea id="copilotPrompt" rows="2" placeholder="Ej: '¿Qué modelos tengo y cómo rinde mi PC?' o 'Prepará entrenamiento 300M en Colab'"></textarea>
+        </div>
+      </div>
+      <div class="row">
+        <button class="primary" id="sendCopilotBtn" type="button">Enviar al Copiloto</button>
+        <button class="secondary" id="cancelCopilotBtn" type="button">Cancelar turno</button>
+      </div>
+    </section>
+
     <section id="tab-compare" class="panel">
       <p class="status-line">Comparacion secuencial (carga A -&gt; descarga -&gt; carga B) diseñada para PCs de 4 GB RAM.</p>
       <div class="row">
@@ -184,6 +266,7 @@
     </section>
 
     <section id="tab-models" class="panel">
+      <div class="card-box" id="hwBanner">Detectando RAM, CPU y perfil recomendado de esta PC...</div>
       <div class="row" style="justify-content:space-between;align-items:center;">
         <strong>Inventario local (.gguf / .safetensors)</strong>
         <button class="secondary" id="refreshModelsBtn">Actualizar</button>
@@ -227,6 +310,27 @@
       <svg class="chart" id="lossChart" viewBox="0 0 800 210" preserveAspectRatio="none"></svg>
     </section>
 
+    <section id="tab-pairing" class="panel">
+      <div class="card-box">
+        <strong>Vincular con MiLLM-Web (solo loopback, sin copiar API keys)</strong>
+        <p class="status-line">Genera un codigo de 6 digitos valido por 5 minutos para vincular <code>https://millm-studio-web.web.app</code> o tu sesion local con <code>millm.exe</code>. Las claves de proveedores LLM nunca salen de este ejecutable.</p>
+        <div class="row" style="margin-top:10px;">
+          <button class="primary" id="startPairingBtn" type="button">Generar codigo de 6 digitos</button>
+        </div>
+        <div class="pair-code" id="pairingCodeDisplay">------</div>
+        <div class="status-line" id="pairingExpiryLine">Todavia no hay un codigo activo.</div>
+      </div>
+      <div class="card-box">
+        <strong>Prueba local de canje (/api/pairing/claim)</strong>
+        <div class="row" style="margin-top:8px;align-items:flex-end;">
+          <div class="col"><label>Codigo de 6 digitos</label><input id="claimCodeInput" maxlength="6" placeholder="123456" /></div>
+          <div class="col"><label>Etiqueta del cliente</label><input id="claimLabelInput" value="MiLLM-Web" /></div>
+          <div><button class="secondary" id="claimPairingBtn" type="button">Canjear</button></div>
+        </div>
+        <pre id="pairingClaimOut">Sin canjes realizados.</pre>
+      </div>
+    </section>
+
     <section id="tab-keys" class="panel">
       <p class="status-line">Las claves locales (prefijo <code>millm_sk_</code>) se guardan unicamente como hash SHA-256.</p>
       <div class="row">
@@ -259,6 +363,13 @@
       return h;
     }
 
+    function authOnlyHeaders() {
+      const k = document.getElementById('apiKeyInput').value.trim();
+      const h = {};
+      if (k) h['Authorization'] = 'Bearer ' + k;
+      return h;
+    }
+
     function escapeHtml(s) {
       return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
@@ -279,7 +390,7 @@
       } catch (e) {
         document.getElementById('healthLine').textContent = 'Error conectando con /health';
       }
-      const res = await (await fetch('/api/models')).json();
+      const res = await (await fetch('/api/models', { headers: authOnlyHeaders() })).json();
       const models = res.models || [];
       const opts = models.length
         ? models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${m.quantization})</option>`).join('')
@@ -292,6 +403,15 @@
             <td><span class="badge ${m.fits_4gb_pc ? 'ok' : 'warn'}">${escapeHtml(m.recommended_for_4gb)}</span></td>
           </tr>`).join('')
         : '<tr><td colspan="6">Sin archivos .gguf/.safetensors en models_dir.</td></tr>';
+      try {
+        const hw = await (await fetch('/api/hardware', { headers: authOnlyHeaders() })).json();
+        const ramTxt = hw.total_ram_mb ? `${(hw.total_ram_mb / 1024).toFixed(1)} GB total (${((hw.avail_ram_mb || 0) / 1024).toFixed(1)} GB disp.)` : 'RAM no informada';
+        document.getElementById('hwBanner').innerHTML =
+          `<strong>Hardware detectado (${escapeHtml(hw.profile_tier)}):</strong> ${escapeHtml(hw.os)}/${escapeHtml(hw.arch)} · ${hw.cpu_cores} hilos · AVX2=${hw.avx2_supported ? 'Si' : 'No (modo portable)'} · ${escapeHtml(ramTxt)}<br>` +
+          `<span class="status-line">Binario ideal: ${escapeHtml(hw.recommended_binary)} · Contexto sugerido: ${hw.max_recommended_ctx} · Modelos: ${(hw.recommended_models || []).map(escapeHtml).join(' | ')}</span>`;
+      } catch (e) {
+        document.getElementById('hwBanner').textContent = 'No se pudo consultar /api/hardware.';
+      }
     }
 
     document.getElementById('sendChatBtn').addEventListener('click', async () => {
@@ -344,7 +464,7 @@
       const b = document.getElementById('cmpModelB').value;
       const res = await (await fetch('/api/compare', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(),
         body: JSON.stringify({ model_a: a, model_b: b, prompt: document.getElementById('cmpPrompt').value })
       })).json();
       document.getElementById('cmpTitleA').textContent = a;
@@ -357,7 +477,7 @@
       const branches = document.getElementById('mBranches').value.split(',').map(s => s.trim()).filter(Boolean);
       const res = await (await fetch('/api/merge', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(),
         body: JSON.stringify({
           base: document.getElementById('mBase').value.trim() || null,
           branches,
@@ -372,7 +492,7 @@
     });
 
     async function loadMetrics() {
-      const m = await (await fetch('/api/colab-metrics')).json();
+      const m = await (await fetch('/api/colab-metrics', { headers: authOnlyHeaders() })).json();
       const pts = m.train_points || [];
       document.getElementById('metricsSummary').textContent =
         `Archivo: ${m.source_path} | ultimo paso: ${m.latest_step} | ultima loss: ${m.latest_loss ?? '-'} | mejor val_bpb: ${m.best_val_bpb ?? '-'}`;
@@ -393,7 +513,7 @@
     }
 
     async function loadKeys() {
-      const k = await (await fetch('/api/keys')).json();
+      const k = await (await fetch('/api/keys', { headers: authOnlyHeaders() })).json();
       document.getElementById('keysTable').innerHTML = (k.keys || []).map(x =>
         `<tr><td>${escapeHtml(x.id)}</td><td>${escapeHtml(x.label)}</td><td><code>${escapeHtml(x.prefix)}...</code></td></tr>`
       ).join('') || '<tr><td colspan="3">Sin API keys creadas todavia.</td></tr>';
@@ -402,7 +522,7 @@
     document.getElementById('createKeyBtn').addEventListener('click', async () => {
       const r = await (await fetch('/api/keys', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(),
         body: JSON.stringify({ label: document.getElementById('keyLabel').value })
       })).json();
       const b = document.getElementById('newKeyBanner');
@@ -411,11 +531,216 @@
       loadKeys();
     });
 
+    document.getElementById('checkUpdateBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('checkUpdateBtn');
+      const out = document.getElementById('updateStatus');
+      btn.disabled = true;
+      out.textContent = 'Consultando GitHub Releases...';
+      try {
+        const resp = await fetch('/api/update-check', { headers: authOnlyHeaders() });
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error((data.error && data.error.message) || ('HTTP ' + resp.status));
+        }
+        if (data.update_available) {
+          const link = data.release_url
+            ? ` — <a href="${escapeHtml(data.release_url)}" target="_blank" rel="noopener noreferrer">Ver release</a>`
+            : '';
+          out.innerHTML = `Nueva versión <strong>${escapeHtml(data.latest_tag || data.latest_version)}</strong> disponible (tenés v${escapeHtml(data.current_version)})${link}`;
+        } else if (data.status === 'no_releases') {
+          out.textContent = `Todavía no hay releases publicados (v${data.current_version}).`;
+        } else {
+          out.textContent = `Estás al día (v${data.current_version}).`;
+        }
+      } catch (e) {
+        out.textContent = 'No se pudo consultar: ' + (e && e.message ? e.message : 'error de red');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    const DEFAULT_MODELS = {
+      openai: 'gpt-4o-mini',
+      gemini: 'gemini-2.5-flash',
+      deepseek: 'deepseek-chat',
+      openrouter: 'openai/gpt-4o-mini',
+      ollama: 'llama3.2'
+    };
+    let activeConfirmToken = null;
+    let pairingTimer = null;
+
+    document.getElementById('copilotProvider').addEventListener('change', (ev) => {
+      const p = ev.target.value;
+      document.getElementById('copilotModel').value = DEFAULT_MODELS[p] || 'gpt-4o-mini';
+    });
+
+    async function loadCopilotStatus() {
+      try {
+        const st = await (await fetch('/api/copilot/status', { headers: authOnlyHeaders() })).json();
+        const cfgList = (st.configured_providers || []).join(', ') || 'ninguno';
+        const b = st.budget || {};
+        document.getElementById('copilotStatusLine').textContent =
+          `Proveedor activo: ${st.active_provider} (${st.active_model}) | Clave configurada: ${st.configured ? 'SI' : 'NO'} | Proveedores con key: ${cfgList} | Presupuesto: ${b.used_total_tokens || 0}/${b.max_total_tokens || 120000} toks ($${(b.used_cost_usd || 0).toFixed(4)} / $${(b.max_cost_usd || 1).toFixed(2)})`;
+        document.getElementById('copilotToolsRow').innerHTML = (st.tools || []).map(t =>
+          `<span class="pill ${t.risk_level === 'green' ? 'green' : 'yellow'}" title="${escapeHtml(t.description)}">${t.risk_level === 'green' ? '🟢' : '🟡'} ${escapeHtml(t.name)}</span>`
+        ).join('');
+      } catch (e) {
+        document.getElementById('copilotStatusLine').textContent = 'No se pudo cargar /api/copilot/status.';
+      }
+    }
+
+    document.getElementById('saveCopilotKeyBtn').addEventListener('click', async () => {
+      const provider = document.getElementById('copilotProvider').value;
+      const apiKey = document.getElementById('copilotKeyInput').value.trim();
+      const model = document.getElementById('copilotModel').value.trim();
+      const baseUrl = document.getElementById('copilotBaseUrl').value.trim();
+      if (!apiKey) return;
+      document.getElementById('copilotKeyInput').value = '';
+      const resp = await fetch('/api/copilot/secrets', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          provider,
+          api_key: apiKey,
+          model: model || null,
+          base_url: baseUrl || null,
+          set_active: true
+        })
+      });
+      const data = await resp.json();
+      const log = document.getElementById('copilotLog');
+      if (!resp.ok) {
+        log.innerHTML += `<div class="msg assistant">Error guardando clave: ${escapeHtml((data.error && data.error.message) || resp.status)}</div>`;
+      } else {
+        log.innerHTML += `<div class="msg assistant">Clave guardada para <strong>${escapeHtml(data.provider)}</strong> (configured=true; nunca se muestra).</div>`;
+      }
+      loadCopilotStatus();
+    });
+
+    document.getElementById('deleteCopilotKeyBtn').addEventListener('click', async () => {
+      const provider = document.getElementById('copilotProvider').value;
+      const resp = await fetch('/api/copilot/secrets/' + encodeURIComponent(provider), {
+        method: 'DELETE',
+        headers: authOnlyHeaders()
+      });
+      const data = await resp.json();
+      const log = document.getElementById('copilotLog');
+      log.innerHTML += `<div class="msg assistant">Clave borrada para <strong>${escapeHtml(data.provider || provider)}</strong>.</div>`;
+      loadCopilotStatus();
+    });
+
+    function showPendingConfirmation(pending) {
+      const box = document.getElementById('copilotConfirmBox');
+      if (!pending) {
+        activeConfirmToken = null;
+        box.style.display = 'none';
+        return;
+      }
+      activeConfirmToken = pending.token;
+      document.getElementById('confirmTitle').textContent = `🟡 Confirmar accion: ${pending.tool_name}`;
+      document.getElementById('confirmSummary').textContent = pending.summary;
+      document.getElementById('confirmArgs').textContent = JSON.stringify(pending.arguments || {}, null, 2);
+      box.style.display = 'block';
+    }
+
+    async function handleConfirmation(approve) {
+      if (!activeConfirmToken) return;
+      const token = activeConfirmToken;
+      showPendingConfirmation(null);
+      const resp = await fetch('/api/copilot/confirm', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ token, approve })
+      });
+      const data = await resp.json();
+      const log = document.getElementById('copilotLog');
+      if (!resp.ok) {
+        log.innerHTML += `<div class="msg assistant">Confirmacion fallo: ${escapeHtml((data.error && data.error.message) || resp.status)}</div>`;
+      } else if (data.approved) {
+        log.innerHTML += `<div class="msg assistant"><strong>Accion ejecutada (${escapeHtml(data.tool)}):</strong><pre>${escapeHtml(JSON.stringify(data.result, null, 2))}</pre></div>`;
+      } else {
+        log.innerHTML += `<div class="msg assistant">Accion rechazada: ${escapeHtml(data.summary)}</div>`;
+      }
+      log.scrollTop = log.scrollHeight;
+      loadCopilotStatus();
+    }
+
+    document.getElementById('confirmApproveBtn').addEventListener('click', () => handleConfirmation(true));
+    document.getElementById('confirmRejectBtn').addEventListener('click', () => handleConfirmation(false));
+
+    document.getElementById('sendCopilotBtn').addEventListener('click', async () => {
+      const msg = document.getElementById('copilotPrompt').value.trim();
+      if (!msg) return;
+      document.getElementById('copilotPrompt').value = '';
+      const log = document.getElementById('copilotLog');
+      log.innerHTML += `<div class="msg user"><strong>Vos:</strong> ${escapeHtml(msg)}</div>`;
+      const resp = await fetch('/api/copilot/chat', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          message: msg,
+          provider: document.getElementById('copilotProvider').value,
+          model: document.getElementById('copilotModel').value.trim() || null
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        log.innerHTML += `<div class="msg assistant">Error: ${escapeHtml((data.error && data.error.message) || JSON.stringify(data))}</div>`;
+      } else {
+        const toolsMeta = (data.tool_events || []).map(ev => `${ev.tool} (${ev.status})`).join(', ');
+        const metaLine = toolsMeta ? `<div class="status-line">Herramientas: ${escapeHtml(toolsMeta)}</div>` : '';
+        log.innerHTML += `<div class="msg assistant"><strong>Copiloto:</strong> ${metaLine}<div>${escapeHtml(data.reply).replace(/\n/g, '<br>')}</div></div>`;
+        showPendingConfirmation(data.pending_confirmation || null);
+      }
+      log.scrollTop = log.scrollHeight;
+      loadCopilotStatus();
+    });
+
+    document.getElementById('cancelCopilotBtn').addEventListener('click', async () => {
+      await fetch('/api/copilot/cancel', { method: 'POST', headers: authOnlyHeaders() });
+    });
+
+    document.getElementById('startPairingBtn').addEventListener('click', async () => {
+      const data = await (await fetch('/api/pairing/start', { method: 'POST' })).json();
+      document.getElementById('pairingCodeDisplay').textContent = data.code || '------';
+      document.getElementById('claimCodeInput').value = data.code || '';
+      let left = Number(data.expires_in_secs || 300);
+      if (pairingTimer) clearInterval(pairingTimer);
+      const tick = () => {
+        const el = document.getElementById('pairingExpiryLine');
+        if (left <= 0) {
+          el.textContent = 'Codigo expirado. Genera uno nuevo.';
+          clearInterval(pairingTimer);
+        } else {
+          const mm = Math.floor(left / 60);
+          const ss = String(left % 60).padStart(2, '0');
+          el.textContent = `Expira en ${mm}:${ss} (un solo uso, solo loopback).`;
+          left -= 1;
+        }
+      };
+      tick();
+      pairingTimer = setInterval(tick, 1000);
+    });
+
+    document.getElementById('claimPairingBtn').addEventListener('click', async () => {
+      const resp = await fetch('/api/pairing/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: document.getElementById('claimCodeInput').value.trim(),
+          client_label: document.getElementById('claimLabelInput').value.trim() || 'MiLLM-Web'
+        })
+      });
+      const data = await resp.json();
+      document.getElementById('pairingClaimOut').textContent = JSON.stringify(data, null, 2);
+    });
+
     document.getElementById('refreshModelsBtn').addEventListener('click', loadHealthAndModels);
     document.getElementById('refreshMetricsBtn').addEventListener('click', loadMetrics);
     loadHealthAndModels();
     loadMetrics();
     loadKeys();
+    loadCopilotStatus();
   </script>
 </body>
 </html>

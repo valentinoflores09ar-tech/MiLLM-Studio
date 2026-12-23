@@ -34,7 +34,7 @@ def main():
     common.utf8_stdout()
     parser = common.make_parser("07 - SFT de chat en espanol (/content/mi_llm).")
     parser.add_argument("--work_dir", default="/content/mi_llm", help="Work_dir base.")
-    parser.add_argument("--epochs", type=int, default=2)
+    parser.add_argument("--epochs", type=int, default=1, help="Epocas de SFT (default 1 para evitar sobreajuste con datos variados).")
     parser.add_argument("--batch_size", type=int, default=8)
     parser.add_argument("--grad_accum", type=int, default=4)
     parser.add_argument("--lr", type=float, default=1e-4, help="LR de AdamW (embeddings, norms, heads).")

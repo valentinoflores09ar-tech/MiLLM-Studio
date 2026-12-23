@@ -25,6 +25,8 @@ SUBCOMMANDS = [
     "colab-status",
     "colab-stop",
     "data",
+    "data-factory",
+    "feedback-datasets",
     "tokenizer",
     "pretrain",
     "sft",

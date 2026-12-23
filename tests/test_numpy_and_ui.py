@@ -207,6 +207,21 @@ class TestWebUIServer(unittest.TestCase):
                 html = r_html.read().decode("utf-8")
                 self.assertEqual(r_html.status, 200)
                 self.assertIn("MiLLM-Studio v1.2", html)
+                self.assertIn("/assets/logo-mark.png", html)
+
+                conn.request("GET", "/assets/logo-mark.png")
+                r_logo = conn.getresponse()
+                logo_bytes = r_logo.read()
+                self.assertEqual(r_logo.status, 200)
+                self.assertEqual(r_logo.getheader("Content-Type"), "image/png")
+                self.assertTrue(logo_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+
+                conn.request("GET", "/favicon.ico")
+                r_ico = conn.getresponse()
+                ico_bytes = r_ico.read()
+                self.assertEqual(r_ico.status, 200)
+                self.assertEqual(r_ico.getheader("Content-Type"), "image/x-icon")
+                self.assertTrue(ico_bytes.startswith(b"\x00\x00\x01\x00"))
 
                 conn.request("GET", "/api/status")
                 r_st = conn.getresponse()

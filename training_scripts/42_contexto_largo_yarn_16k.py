@@ -90,6 +90,12 @@ def main() -> int:
     parser.add_argument("--seq_len", type=int, default=16384, help="Ventana de contexto objetivo (default 16384).")
     parser.add_argument("--rope_scaling_factor", type=float, default=16.0, help="Factor de escalado YaRN (>= 1.0, default 16.0).")
     parser.add_argument("--rope_theta", type=float, default=100000.0, help="Base RoPE (default 100000.0).")
+    parser.add_argument(
+        "--original_max_position_embeddings",
+        type=int,
+        default=None,
+        help="Contexto original del modelo base para YaRN (default: round(seq_len / rope_scaling_factor)).",
+    )
     parser.add_argument("--num_experts", type=int, default=0, help="Si el checkpoint es SparseMoE, indica el numero de expertos.")
     parser.add_argument("--num_experts_per_tok", type=int, default=2, help="Expertos activos top-k si --num_experts > 0.")
     parser.add_argument("--optimizer", choices=["muon", "adamw"], default="muon")
@@ -120,6 +126,8 @@ def main() -> int:
         common.fail("--rope_scaling_factor debe ser finito y >= 1.0.")
     if args.seq_len < 16:
         common.fail("--seq_len debe ser >= 16.")
+    if args.original_max_position_embeddings is not None and args.original_max_position_embeddings <= 0:
+        common.fail("--original_max_position_embeddings debe ser un entero positivo.")
     if args.num_experts < 0:
         common.fail("--num_experts debe ser >= 0.")
     if args.num_experts > 0 and (args.num_experts_per_tok < 1 or args.num_experts_per_tok > args.num_experts):
@@ -196,6 +204,8 @@ def main() -> int:
         "--dtype", str(args.dtype),
         "--chunk_mb", str(args.chunk_mb),
     ]
+    if args.original_max_position_embeddings is not None:
+        cmd.extend(["--original_max_position_embeddings", str(args.original_max_position_embeddings)])
     if not args.no_grad_checkpoint:
         cmd.append("--grad_checkpoint")
     if args.compile:

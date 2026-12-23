@@ -106,8 +106,10 @@ def main() -> int:
     parser.add_argument("--creator_name", default="Valentino", help="Nombre del creador en datos de identidad.")
     parser.add_argument("--target_steps", type=int, default=5000)
     parser.add_argument("--total_steps", type=int, default=25000)
-    parser.add_argument("--sft_epochs", type=int, default=2)
+    parser.add_argument("--sft_epochs", type=int, default=1, help="Epocas de SFT (default 1).")
     parser.add_argument("--reason_steps", type=int, default=800)
+    parser.add_argument("--wiki_mb", type=int, default=320, help="MB de texto ES/codigo a construir en etapa data (default 320).")
+    parser.add_argument("--val_mb", type=float, default=4.0, help="MB reservados held-out en etapa data (default 4.0; 0 = desactivar).")
     parser.add_argument("--think_weight", type=float, default=2.0)
     parser.add_argument("--dtype", choices=["auto", "fp16", "bf16"], default="bf16")
     parser.add_argument("--compile", action="store_true", help="Activa torch.compile en L4/A100.")
@@ -169,6 +171,8 @@ def main() -> int:
                 "--work_dir", work_dir,
                 "--vocab_size", str(cfg["vocab_size"]),
                 "--profile", "v2",
+                "--wiki_mb", str(args.wiki_mb),
+                "--val_mb", str(args.val_mb),
             ],
             args.dry_run,
         )

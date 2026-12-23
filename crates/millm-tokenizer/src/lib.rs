@@ -96,86 +96,95 @@ pub fn unicode_to_bytes() -> HashMap<char, u8> {
     map
 }
 
-fn scan_non_ws_run(text: &str, start: usize, first: char) -> usize {
-    let mut end = start + first.len_utf8();
-    if first.is_alphabetic() {
-        while let Some(c) = text[end..].chars().next() {
-            if !c.is_alphabetic() {
-                break;
-            }
-            end += c.len_utf8();
-        }
-    } else if first.is_numeric() {
-        while let Some(c) = text[end..].chars().next() {
-            if !c.is_numeric() {
-                break;
-            }
-            end += c.len_utf8();
-        }
-    } else {
-        while let Some(c) = text[end..].chars().next() {
-            if c.is_whitespace() || c.is_alphabetic() || c.is_numeric() {
-                break;
-            }
-            end += c.len_utf8();
-        }
-    }
-    end
-}
-
-/// Pre-tokenizador deterministico GPT-2-like (palabras, numeros, signos y saltos de linea)
-/// cuya concatenacion preserva exactamente todos los bytes del texto original.
+/// Pre-tokenizador Byte-Level con la regex GPT-2 clasica usada por
+/// `tokenizers.ByteLevel(add_prefix_space=False)`:
+/// `'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+`.
+/// La concatenacion de las piezas preserva exactamente todos los bytes.
 pub fn pretokenize(text: &str) -> Vec<&str> {
+    const CONTRACTIONS: [&str; 7] = ["'s", "'t", "'re", "'ve", "'m", "'ll", "'d"];
     let mut out = Vec::new();
-    let mut pos = 0;
+    let mut pos = 0usize;
     while pos < text.len() {
         let rest = &text[pos..];
-        if rest.starts_with("\r\n") {
-            out.push(&text[pos..pos + 2]);
-            pos += 2;
-            continue;
-        }
-        let Some(ch) = rest.chars().next() else {
-            break;
-        };
-        if ch == '\n' || ch == '\r' {
-            let end = pos + ch.len_utf8();
-            out.push(&text[pos..end]);
-            pos = end;
-            continue;
-        }
-        if ch == ' ' {
-            let after_space = pos + 1;
-            if let Some(next_ch) = text[after_space..].chars().next() {
-                if !next_ch.is_whitespace() {
-                    let end = scan_non_ws_run(text, after_space, next_ch);
-                    out.push(&text[pos..end]);
-                    pos = end;
-                    continue;
-                }
-            }
-        }
-        if ch.is_whitespace() {
-            let mut end = pos + ch.len_utf8();
-            while let Some(c) = text[end..].chars().next() {
-                if !c.is_whitespace() || c == '\n' || c == '\r' {
+        // 1. Contracciones inglesas (en el mismo orden que la regex GPT-2).
+        let mut contraction: Option<usize> = None;
+        if rest.starts_with('\'') {
+            for c in CONTRACTIONS {
+                if rest.starts_with(c) {
+                    contraction = Some(pos + c.len());
                     break;
                 }
-                if c == ' ' {
-                    let after = end + 1;
-                    if let Some(nxt) = text[after..].chars().next() {
-                        if !nxt.is_whitespace() {
-                            break;
-                        }
-                    }
-                }
-                end += c.len_utf8();
             }
+        }
+        if let Some(end) = contraction {
             out.push(&text[pos..end]);
             pos = end;
             continue;
         }
-        let end = scan_non_ws_run(text, pos, ch);
+        // 2. ` ?\p{L}+`, ` ?\p{N}+`, ` ?[^\s\p{L}\p{N}]+`.
+        let opt_space = rest.starts_with(' ');
+        let cls_start = pos + usize::from(opt_space);
+        if cls_start < text.len() {
+            let first = text[cls_start..].chars().next().unwrap_or('\0');
+            let class = if first.is_alphabetic() {
+                Some(0u8)
+            } else if first.is_numeric() {
+                Some(1u8)
+            } else if !first.is_whitespace() {
+                Some(2u8)
+            } else {
+                None
+            };
+            if let Some(kind) = class {
+                let mut end = cls_start + first.len_utf8();
+                while let Some(c) = text[end..].chars().next() {
+                    let belongs = match kind {
+                        0 => c.is_alphabetic(),
+                        1 => c.is_numeric(),
+                        _ => !c.is_whitespace() && !c.is_alphabetic() && !c.is_numeric(),
+                    };
+                    if !belongs {
+                        break;
+                    }
+                    end += c.len_utf8();
+                }
+                out.push(&text[pos..end]);
+                pos = end;
+                continue;
+            }
+        }
+        // 3. `\s+(?!\S)` (bloque de espacios menos el ultimo si sigue un no-espacio)
+        //    y `\s+` (bloque completo).
+        let first = rest.chars().next().unwrap_or('\0');
+        if first.is_whitespace() {
+            let mut ws_end = pos + first.len_utf8();
+            while let Some(c) = text[ws_end..].chars().next() {
+                if !c.is_whitespace() {
+                    break;
+                }
+                ws_end += c.len_utf8();
+            }
+            if ws_end == text.len() {
+                out.push(&text[pos..ws_end]);
+                pos = ws_end;
+            } else {
+                let last_start = text[pos..ws_end]
+                    .char_indices()
+                    .last()
+                    .map(|(i, _)| pos + i)
+                    .unwrap_or(pos);
+                if last_start > pos {
+                    out.push(&text[pos..last_start]);
+                    pos = last_start;
+                } else {
+                    out.push(&text[pos..ws_end]);
+                    pos = ws_end;
+                }
+            }
+            continue;
+        }
+        // Fallback defensivo (no deberia alcanzarse: toda clase esta cubierta).
+        let end = pos + first.len_utf8();
         out.push(&text[pos..end]);
         pos = end;
     }
@@ -747,6 +756,94 @@ impl BpeTokenizer {
         let raw = fs::read_to_string(path)?;
         Self::from_json_str(&raw)
     }
+
+    /// Construye el tokenizador Byte-Level BPE a partir de los metadatos GGUF
+    /// (`tokenizer.ggml.tokens`, `tokenizer.ggml.token_type`, `tokenizer.ggml.merges`).
+    /// Los tokens con tipo 3 (control/especial) y los nombres de `SPECIAL_TOKENS`
+    /// se tratan como especiales: no se parten durante el pre-tokenizado.
+    pub fn from_gguf_parts(
+        tokens: Vec<String>,
+        token_types: &[i32],
+        merges_raw: Vec<String>,
+    ) -> Result<Self, TokenizerError> {
+        if tokens.is_empty() {
+            return Err(TokenizerError::InvalidFormat(
+                "El vocabulario GGUF esta vacio".to_string(),
+            ));
+        }
+        let mut vocab: HashMap<String, u32> = HashMap::with_capacity(tokens.len());
+        let mut id_to_token: Vec<Option<String>> = Vec::with_capacity(tokens.len());
+        for (id, tok) in tokens.into_iter().enumerate() {
+            vocab.entry(tok.clone()).or_insert(id as u32);
+            id_to_token.push(Some(tok));
+        }
+
+        let mut special_tokens: Vec<(String, u32)> = Vec::new();
+        let mut special_ids: HashSet<u32> = HashSet::new();
+        for (id, tok_opt) in id_to_token.iter().enumerate() {
+            let tok = tok_opt.as_deref().unwrap_or("");
+            let is_special =
+                token_types.get(id).copied().unwrap_or(1) == 3 || SPECIAL_TOKENS.contains(&tok);
+            if !tok.is_empty() && is_special {
+                special_tokens.push((tok.to_string(), id as u32));
+                special_ids.insert(id as u32);
+            }
+        }
+
+        let b2u = bytes_to_unicode();
+        let u2b = unicode_to_bytes();
+        let mut byte_to_id = [0u32; 256];
+        let mut char_buf = [0u8; 4];
+        for (byte_val, &ch) in b2u.iter().enumerate() {
+            let key = ch.encode_utf8(&mut char_buf);
+            let Some(&id) = vocab.get(key) else {
+                return Err(TokenizerError::InvalidFormat(format!(
+                    "Falta simbolo Byte-Level '{key}' (byte {byte_val}) en vocab GGUF"
+                )));
+            };
+            byte_to_id[byte_val] = id;
+        }
+
+        let mut merges: Vec<[String; 2]> = Vec::with_capacity(merges_raw.len());
+        let mut merge_ranks: HashMap<(u32, u32), (usize, u32)> =
+            HashMap::with_capacity(merges_raw.len());
+        for (rank, line) in merges_raw.into_iter().enumerate() {
+            let Some((left, right)) = line.split_once(' ') else {
+                return Err(TokenizerError::InvalidFormat(format!(
+                    "Merge BPE invalido en GGUF: '{line}'"
+                )));
+            };
+            let left_id = *vocab.get(left).ok_or_else(|| {
+                TokenizerError::InvalidFormat(format!(
+                    "Token de merge desconocido en GGUF: '{left}'"
+                ))
+            })?;
+            let right_id = *vocab.get(right).ok_or_else(|| {
+                TokenizerError::InvalidFormat(format!(
+                    "Token de merge desconocido en GGUF: '{right}'"
+                ))
+            })?;
+            let merged_tok = format!("{left}{right}");
+            let merged_id = *vocab.get(&merged_tok).ok_or_else(|| {
+                TokenizerError::InvalidFormat(format!(
+                    "Token fusionado faltante en vocab GGUF: '{merged_tok}'"
+                ))
+            })?;
+            merge_ranks.insert((left_id, right_id), (rank, merged_id));
+            merges.push([left.to_string(), right.to_string()]);
+        }
+
+        Ok(Self {
+            vocab,
+            id_to_token,
+            merges,
+            merge_ranks,
+            special_tokens,
+            special_ids,
+            byte_to_id,
+            u2b,
+        })
+    }
 }
 
 fn split_special_segments<'a>(
@@ -756,15 +853,26 @@ fn split_special_segments<'a>(
     if special_tokens.is_empty() || text.is_empty() {
         return vec![(false, text)];
     }
-    let mut ordered: Vec<&str> = special_tokens.iter().map(|(s, _)| s.as_str()).collect();
+    let mut ordered: Vec<&str> = special_tokens
+        .iter()
+        .map(|(s, _)| s.as_str())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if ordered.is_empty() {
+        return vec![(false, text)];
+    }
     ordered.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    let mut first_bytes = [false; 256];
+    for sp in &ordered {
+        first_bytes[sp.as_bytes()[0] as usize] = true;
+    }
 
     let mut out = Vec::new();
     let mut plain_start = 0;
     let mut pos = 0;
     while pos < text.len() {
         let rest = &text[pos..];
-        let matched = if rest.starts_with("<|") {
+        let matched = if first_bytes[rest.as_bytes()[0] as usize] {
             ordered.iter().copied().find(|sp| rest.starts_with(sp))
         } else {
             None
@@ -915,5 +1023,87 @@ mod tests {
         assert!(BpeTokenizer::train(&["hola"], 100, 2).is_err());
         assert!(BpeTokenizer::train(&["hola"], 300, 0).is_err());
         assert!(BpeTokenizer::train(&[""], 300, 2).is_err());
+    }
+
+    #[test]
+    fn pretokenize_follows_gpt2_regex_shapes() {
+        let text = "Hola, ¿cómo estás? 1234 veces.\n";
+        let pieces = pretokenize(text);
+        assert_eq!(
+            pieces,
+            vec!["Hola", ",", " ¿", "cómo", " estás", "?", " 1234", " veces", ".", "\n"]
+        );
+        assert_eq!(pieces.concat(), text);
+
+        // Contracciones y espacios multiples (indentacion de codigo).
+        assert_eq!(
+            pretokenize("it's   return"),
+            vec!["it", "'s", "  ", " return"]
+        );
+        assert_eq!(pretokenize("  \r\n"), vec!["  \r\n"]);
+        assert_eq!(pretokenize("a  b"), vec!["a", " ", " b"]);
+        // La concatenacion siempre preserva todos los bytes.
+        for sample in [
+            "  hola  mundo\t\tfin",
+            "<|user|>\nHola\n<|assistant|>\n",
+            "def f(x):\n    return x + 1\n",
+            "áéíóú ñandú 123 456.78 !?¡¿",
+        ] {
+            let p = pretokenize(sample);
+            assert_eq!(p.concat(), sample, "no preserva bytes: {sample:?}");
+        }
+    }
+
+    #[test]
+    fn from_gguf_parts_builds_byte_level_tokenizer_with_merges() {
+        let b2u = bytes_to_unicode();
+        let byte_tok = |b: u8| b2u[b as usize].to_string();
+        let ho_tok = format!("{}{}", byte_tok(b'h'), byte_tok(b'o'));
+        let la_tok = format!("{}{}", byte_tok(b'l'), byte_tok(b'a'));
+        let hola_tok = format!(
+            "{}{}{}{}",
+            byte_tok(b'h'),
+            byte_tok(b'o'),
+            byte_tok(b'l'),
+            byte_tok(b'a')
+        );
+        let mut tokens: Vec<String> = SPECIAL_TOKENS.iter().map(|s| s.to_string()).collect();
+        for b in 0..=255u8 {
+            tokens.push(byte_tok(b));
+        }
+        let ho_id = tokens.len() as u32;
+        tokens.push(ho_tok.clone());
+        let la_id = tokens.len() as u32;
+        tokens.push(la_tok.clone());
+        let hola_id = tokens.len() as u32;
+        tokens.push(hola_tok.clone());
+        let mut types = vec![3i32; SPECIAL_TOKENS.len()];
+        types.resize(SPECIAL_TOKENS.len() + 259, 1i32);
+        let merges = vec![
+            format!("{} {}", byte_tok(b'h'), byte_tok(b'o')),
+            format!("{} {}", byte_tok(b'l'), byte_tok(b'a')),
+            format!("{ho_tok} {la_tok}"),
+        ];
+        let tok = BpeTokenizer::from_gguf_parts(tokens, &types, merges).expect("gguf parts");
+        assert_eq!(tok.vocab_size(), SPECIAL_TOKENS.len() + 259);
+        assert_eq!(tok.token_to_id(&ho_tok), Some(ho_id));
+        assert_eq!(tok.token_to_id(&la_tok), Some(la_id));
+        assert_eq!(tok.token_to_id(&hola_tok), Some(hola_id));
+
+        let ids = tok.encode("hola la", true);
+        let space_id = tok.token_to_id(&byte_tok(b' ')).unwrap();
+        assert_eq!(ids, vec![hola_id, space_id, la_id]);
+        assert_eq!(tok.decode(&ids, true), "hola la");
+
+        let user_sp = SPECIAL_TOKENS
+            .iter()
+            .position(|&s| s == "<|user|>")
+            .unwrap() as u32;
+        let with_special = tok.encode("<|user|>hola<|assistant|>", true);
+        assert_eq!(with_special[0], user_sp);
+        assert_eq!(
+            with_special,
+            vec![user_sp, hola_id, tok.token_to_id("<|assistant|>").unwrap()]
+        );
     }
 }

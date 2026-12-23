@@ -62,9 +62,14 @@ def run_sft(args):
     import torch
     from torch.utils.data import DataLoader, Dataset
     from tokenizers import Tokenizer
+    from .metrics import append_metric_jsonl
     from .model import MiLLM
     from .muon import HybridMuonAdamW
 
+    seed = int(getattr(args, "seed", 42))
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     tok = Tokenizer.from_file(os.path.join(args.work_dir, "tokenizer.json"))
     pad_id = tok.token_to_id("<|pad|>")
@@ -146,16 +151,24 @@ def run_sft(args):
     scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
     ckpt_path = os.path.join(args.work_dir, "checkpoints", "sft_resume.pt")
     out_pt = os.path.join(args.work_dir, "out", "millm_sft_fp16.pt")
+    metrics_path = os.fspath(
+        getattr(args, "metrics_out", None)
+        or os.path.join(args.work_dir, "out", "sft_metrics.jsonl")
+    )
 
+    if getattr(args, "reset_resume", False) and os.path.exists(ckpt_path):
+        os.remove(ckpt_path)
     steps_per_epoch = max(1, len(loader) // args.grad_accum)
     total_steps = steps_per_epoch * args.epochs
     global_step = 0
+    resumed = False
     if os.path.exists(ckpt_path):
         ck = torch.load(ckpt_path, map_location="cpu", weights_only=True)
         raw_model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["optimizer"])
         scaler.load_state_dict(ck["scaler"])
         global_step = int(ck["global_step"])
+        resumed = True
         print(f">>> Reanudando SFT en paso {global_step}/{total_steps}", flush=True)
 
     os.makedirs(os.path.dirname(ckpt_path), exist_ok=True)
@@ -182,10 +195,11 @@ def run_sft(args):
             print(f">>> Aviso: torch.compile no disponible ({exc}); continuando en modo eager", flush=True)
             model = raw_model
 
-    last_saved_step = -1
+    last_saved_step = global_step if resumed else -1
     model.train()
     t0 = time.time()
     acc_loss = 0.0
+    log_steps = 0
     opt.zero_grad(set_to_none=True)
 
     for ep in range(args.epochs):
@@ -217,14 +231,30 @@ def run_sft(args):
 
                 opt.zero_grad(set_to_none=True)
                 global_step += 1
+                log_steps += 1
 
                 if global_step % args.log_every == 0:
+                    mean_loss = acc_loss / max(1, log_steps)
+                    elapsed_min = (time.time() - t0) / 60.0
                     print(
                         f"SFT Epoch {ep + 1}/{args.epochs} Step [{global_step}/{total_steps}] | "
-                        f"loss: {acc_loss / args.log_every:.4f} | elapsed: {(time.time() - t0) / 60:.1f}min",
+                        f"loss: {mean_loss:.4f} | elapsed: {elapsed_min:.1f}min",
                         flush=True,
                     )
+                    append_metric_jsonl(
+                        metrics_path,
+                        {
+                            "event": "train_sft",
+                            "step": global_step,
+                            "total_steps": total_steps,
+                            "epoch": ep + 1,
+                            "epochs": args.epochs,
+                            "loss": round(mean_loss, 6),
+                            "elapsed_min": round(elapsed_min, 3),
+                        },
+                    )
                     acc_loss = 0.0
+                    log_steps = 0
 
                 if args.save_every > 0 and global_step % args.save_every == 0:
                     save_resume()
@@ -266,6 +296,17 @@ def main(argv=None):
     parser.add_argument("--max_samples", type=int, default=40000)
     parser.add_argument("--target_steps", type=int, default=0)
     parser.add_argument("--log_every", type=int, default=50)
+    parser.add_argument("--seed", type=int, default=42, help="Semilla de entrenamiento (default 42).")
+    parser.add_argument(
+        "--metrics_out",
+        default=None,
+        help="JSONL de métricas (default: <work_dir>/out/sft_metrics.jsonl).",
+    )
+    parser.add_argument(
+        "--reset_resume",
+        action="store_true",
+        help="Ignora y borra checkpoints/sft_resume.pt antes de entrenar.",
+    )
     parser.add_argument(
         "--save_every",
         type=int,

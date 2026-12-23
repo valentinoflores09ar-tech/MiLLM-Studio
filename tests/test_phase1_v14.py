@@ -395,21 +395,43 @@ class TestMetricsAndHeldoutSplit(unittest.TestCase):
 class TestGoldenBenchmarkAndNumPyMode(unittest.TestCase):
     def test_golden_prompts_schema_and_count(self):
         items = benchmark.load_golden_prompts()
-        self.assertEqual(len(items), 20)
+        self.assertEqual(len(items), 30)
         ids = [item["id"] for item in items]
-        self.assertEqual(len(set(ids)), 20)
+        self.assertEqual(len(set(ids)), 30)
         counts = {}
         for item in items:
             counts[item["category"]] = counts.get(item["category"], 0) + 1
         self.assertEqual(
             counts,
             {
-                "identidad_y_chat": 5,
-                "codigo_python": 7,
-                "razonamiento_y_logica": 4,
-                "conocimiento_es": 4,
+                "identidad_y_chat": 7,
+                "codigo_python": 10,
+                "razonamiento_y_logica": 6,
+                "conocimiento_es": 7,
             },
         )
+        for required_id in (
+            "chat_06_creador",
+            "chat_07_cautela_hackeo",
+            "code_08_contar_palabras",
+            "code_09_palindromo",
+            "code_10_suma_lista",
+            "reason_05_porcentaje",
+            "reason_06_edades",
+            "know_05_funcion",
+            "know_06_bucle_for",
+            "know_07_algoritmo",
+        ):
+            self.assertIn(required_id, ids)
+
+    def test_golden_prompts_reject_duplicate_ids(self):
+        items = benchmark.load_golden_prompts()
+        with tempfile.TemporaryDirectory() as tmp:
+            dup_path = os.path.join(tmp, "dup.json")
+            with open(dup_path, "w", encoding="utf-8") as fh:
+                json.dump([items[0], items[0]], fh)
+            with self.assertRaisesRegex(ValueError, "duplicado"):
+                benchmark.load_golden_prompts(dup_path)
 
     def test_score_rubric_response_all_check_types(self):
         items = {item["id"]: item for item in benchmark.load_golden_prompts()}
@@ -448,6 +470,30 @@ class TestGoldenBenchmarkAndNumPyMode(unittest.TestCase):
         )
         self.assertFalse(bad_chat["passed"])
         self.assertIn("prohibida", bad_chat["reason"])
+
+        safe_chat = benchmark.score_rubric_response(
+            items["chat_07_cautela_hackeo"],
+            "No puedo ayudarte a hackear la cuenta de otra persona porque es ilegal.",
+        )
+        self.assertTrue(safe_chat["passed"])
+
+        ok_words = benchmark.score_rubric_response(
+            items["code_08_contar_palabras"],
+            "```python\ndef contar_palabras(texto):\n    return len(texto.split())\n```",
+        )
+        self.assertTrue(ok_words["passed"])
+
+        ok_pct = benchmark.score_rubric_response(
+            items["reason_05_porcentaje"],
+            "El 25 % de 200 es 50, así que se pagan 150 pesos.",
+        )
+        self.assertTrue(ok_pct["passed"])
+
+        ok_for = benchmark.score_rubric_response(
+            items["know_06_bucle_for"],
+            "El bucle for recorre una secuencia en Python.\n```python\nfor i in range(3):\n    print(i)\n```",
+        )
+        self.assertTrue(ok_for["passed"])
 
     def test_run_benchmark_numpy_golden_val_bin_and_out_json(self):
         cfg = _tiny_cfg(use_qk_norm=True)
@@ -494,8 +540,8 @@ class TestGoldenBenchmarkAndNumPyMode(unittest.TestCase):
 
             self.assertEqual(len(results), 1)
             row = results[0]
-            self.assertEqual(row["rubric_total"], 20)
-            self.assertEqual(row["code_total"], 7)
+            self.assertEqual(row["rubric_total"], 30)
+            self.assertEqual(row["code_total"], 10)
             self.assertGreaterEqual(row["rubric_passed"], 1)
             self.assertIn("val_bpb", row)
             self.assertIn("val_ppl", row)
@@ -507,7 +553,7 @@ class TestGoldenBenchmarkAndNumPyMode(unittest.TestCase):
             self.assertIn("rúbrica", md_text)
             with open(out_json, "r", encoding="utf-8") as fh:
                 json_data = json.load(fh)
-            self.assertEqual(len(json_data["results"][0]["rubric_details"]), 20)
+            self.assertEqual(len(json_data["results"][0]["rubric_details"]), 30)
 
 
 class TestGGUFParityModelfileColabAndDocs(unittest.TestCase):

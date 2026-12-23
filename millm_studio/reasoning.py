@@ -188,10 +188,15 @@ _HANDCRAFTED_REASONING: Tuple[Tuple[str, str, str], ...] = (
 )
 
 
-def build_reasoning_dataset(out_jsonl: str, repeat_handcrafted: int = 8) -> int:
+def build_reasoning_dataset(
+    out_jsonl: str,
+    repeat_handcrafted: int = 2,
+    repeat_tasks: int = 3,
+) -> int:
     """Genera ejemplos JSONL con formato <think>...</think> usando solo TRAIN_TASKS y Q&A curados."""
     from .grpo_tasks import TRAIN_TASKS
 
+    task_repeat = max(1, int(repeat_tasks))
     parent = os.path.dirname(os.path.abspath(out_jsonl))
     if parent:
         os.makedirs(parent, exist_ok=True)
@@ -205,7 +210,7 @@ def build_reasoning_dataset(out_jsonl: str, repeat_handcrafted: int = 8) -> int:
             f"3. Escribir una implementación limpia en Python usando solo librería estándar."
         )
         assistant = f"<think>\n{think}\n</think>\n```python\n{task.reference_solution}\n```"
-        for _ in range(4):
+        for _ in range(task_repeat):
             rows.append({"user": task.prompt, "assistant": assistant, "source": "reasoning-train-task"})
 
     for _ in range(max(1, repeat_handcrafted)):

@@ -1,6 +1,7 @@
 """Pipeline de datos en streaming: español + código + datos propios -> uint16 memmap + SFT JSONL."""
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -203,11 +204,25 @@ def build_datasets(
     custom_jsonl: Optional[str] = None,
     profile: str = "v1",
     val_mb: float = 2.0,
+    dedup: bool = True,
+    es_mb: int = 60,
+    code_mb: int = 60,
+    sft_per_source: int = 30000,
+    oasst_max: int = 12000,
+    casual_max: int = 6000,
+    code_sft_max: int = 60000,
 ):
     if profile not in SUPPORTED_PROFILES:
         raise ValueError(f"Perfil '{profile}' no soportado. Usa uno de: {SUPPORTED_PROFILES}.")
     if isinstance(val_mb, bool) or not math.isfinite(float(val_mb)) or float(val_mb) < 0.0:
         raise ValueError(f"val_mb debe ser finito y >= 0 (recibido: {val_mb!r}).")
+    if int(es_mb) < 1 or int(code_mb) < 1:
+        raise ValueError(f"es_mb y code_mb deben ser >= 1 (recibido: {es_mb!r}, {code_mb!r}).")
+    if min(int(sft_per_source), int(oasst_max), int(casual_max), int(code_sft_max)) < 1:
+        raise ValueError(
+            "sft_per_source, oasst_max, casual_max y code_sft_max deben ser >= 1 "
+            f"(recibido: {sft_per_source!r}, {oasst_max!r}, {casual_max!r}, {code_sft_max!r})."
+        )
 
     import numpy as np
     from datasets import load_dataset
@@ -225,12 +240,25 @@ def build_datasets(
     bin_path = os.path.join(data_dir, "pretrain_tokens.bin")
 
     sft_pairs = []
-    tok_es_limit = 45 * 1024 * 1024
-    tok_code_limit = 45 * 1024 * 1024
+    seen_docs = set()
+    seen_sft = set()
+    tok_es_limit = int(es_mb) * 1024 * 1024
+    tok_code_limit = int(code_mb) * 1024 * 1024
     wiki_target = wiki_mb * 1024 * 1024
     val_target_bytes = int(round(float(val_mb) * 1024 * 1024))
     val_es_limit = val_target_bytes // 2
     val_code_limit = val_target_bytes - val_es_limit
+    chat_cap = int(sft_per_source)
+    oasst_cap = int(oasst_max)
+    casual_cap = int(casual_max)
+    code_scale = max(1.0, float(code_sft_max) / 52000.0)
+    py_cap = max(1, int(round(12000 * code_scale)))
+    codealpaca_cap = max(1, int(round(8000 * code_scale)))
+    tokenbender_cap = max(1, int(round(20000 * code_scale)))
+    tokenbender_scan = max(tokenbender_cap, int(round(70000 * code_scale)))
+    evol_cap = max(1, int(round(12000 * code_scale)))
+    evol_scan = max(evol_cap, int(round(35000 * code_scale)))
+    bertin_scan = max(1, int(round(20000 * (chat_cap / 24000.0))))
 
     with open(raw_path, "w", encoding="utf-8") as f_raw, \
          open(tok_es_path, "w", encoding="utf-8") as f_tok_es, \
@@ -243,11 +271,16 @@ def build_datasets(
         val_code_bytes = 0
         val_docs = 0
 
-        def write_doc(text: str, kind: str, allow_val: bool = True) -> int:
+        def write_doc(text: str, kind: str, allow_val: bool = True, dedup_check: bool = False) -> int:
             nonlocal es_bytes, code_bytes, val_es_bytes, val_code_bytes, val_docs
             clean = text.strip()
             if not clean:
                 return 0
+            if dedup and dedup_check:
+                dkey = hashlib.sha1(clean.encode("utf-8")).hexdigest()
+                if dkey in seen_docs:
+                    return 0
+                seen_docs.add(dkey)
             block = clean + "\n<|eos|>\n"
             n = len(block.encode("utf-8"))
             if allow_val and val_target_bytes > 0 and should_route_to_heldout(
@@ -270,9 +303,21 @@ def build_datasets(
                 code_bytes += n
             return n
 
-        def write_sft_doc(u: str, a: str, source: str, kind: str, allow_val: bool = True) -> bool:
+        def write_sft_doc(
+            u: str,
+            a: str,
+            source: str,
+            kind: str,
+            allow_val: bool = True,
+            dedup_check: bool = False,
+        ) -> bool:
+            if dedup and dedup_check:
+                skey = hashlib.sha1(f"{u}\x00{a}".encode("utf-8")).hexdigest()
+                if skey in seen_sft:
+                    return False
+                seen_sft.add(skey)
             doc_str = f"<|user|>\n{u}\n<|assistant|>\n{a}\n<|end|>"
-            n_written = write_doc(doc_str, kind, allow_val=allow_val)
+            n_written = write_doc(doc_str, kind, allow_val=allow_val, dedup_check=dedup_check)
             if n_written == 0:
                 return False
             sft_pairs.append({"user": u, "assistant": a, "source": source})
@@ -287,29 +332,31 @@ def build_datasets(
                 if len(txt) < 250:
                     continue
                 title = (row.get("title") or "").strip()
-                w_bytes += write_doc(f"{title}\n{txt}" if title else txt, "es")
+                w_bytes += write_doc(f"{title}\n{txt}" if title else txt, "es", dedup_check=True)
                 if w_bytes >= wiki_target:
                     break
 
+            alpaca_count = 0
             for row in load_dataset("FreedomIntelligence/alpaca-gpt4-spanish", split="train", streaming=True):
                 convs = row.get("conversations") or []
                 if len(convs) >= 2:
                     u = (convs[0].get("value") or "").strip()
                     a = (convs[1].get("value") or "").strip()
                     if u and a:
-                        write_sft_doc(u, a, "alpaca-gpt4-es", "es")
-                        if len(sft_pairs) >= 24000:
+                        if write_sft_doc(u, a, "alpaca-gpt4-es", "es", dedup_check=True):
+                            alpaca_count += 1
+                        if alpaca_count >= chat_cap:
                             break
 
             for idx, row in enumerate(load_dataset("bertin-project/alpaca-spanish", split="train", streaming=True)):
-                if idx >= 20000:
+                if idx >= bertin_scan:
                     break
                 inst = (row.get("instruction") or "").strip()
                 inp = (row.get("input") or "").strip()
                 out = (row.get("output") or "").strip()
                 if inst and out:
                     u = f"{inst}\n\nEntrada:\n{inp}" if inp else inst
-                    write_sft_doc(u, out, "bertin-es", "es")
+                    write_sft_doc(u, out, "bertin-es", "es", dedup_check=True)
         else:
             fw_target = int(wiki_target * 0.75)
             wiki_rem_target = max(0, wiki_target - fw_target)
@@ -319,7 +366,7 @@ def build_datasets(
                 txt = (row.get("text") or "").strip()
                 if len(txt) < 250:
                     continue
-                fw_bytes += write_doc(txt, "es")
+                fw_bytes += write_doc(txt, "es", dedup_check=True)
                 if fw_bytes >= fw_target:
                     break
 
@@ -331,26 +378,26 @@ def build_datasets(
                 if len(txt) < 250:
                     continue
                 title = (row.get("title") or "").strip()
-                w_bytes += write_doc(f"{title}\n{txt}" if title else txt, "es")
+                w_bytes += write_doc(f"{title}\n{txt}" if title else txt, "es", dedup_check=True)
 
             uc_count = 0
             for row in load_dataset("latam-gpt/es-ultrachat", split="train", streaming=True):
                 for u, a in extract_chat_pairs_from_messages(row.get("messages") or []):
-                    if write_sft_doc(u, a, "es-ultrachat", "es"):
+                    if write_sft_doc(u, a, "es-ultrachat", "es", dedup_check=True):
                         uc_count += 1
-                    if uc_count >= 24000:
+                    if uc_count >= chat_cap:
                         break
-                if uc_count >= 24000:
+                if uc_count >= chat_cap:
                     break
 
             sm_count = 0
             for row in load_dataset("latam-gpt/es-smoltalk", split="train", streaming=True):
                 for u, a in extract_chat_pairs_from_messages(row.get("messages") or []):
-                    if write_sft_doc(u, a, "es-smoltalk", "es"):
+                    if write_sft_doc(u, a, "es-smoltalk", "es", dedup_check=True):
                         sm_count += 1
-                    if sm_count >= 24000:
+                    if sm_count >= chat_cap:
                         break
-                if sm_count >= 24000:
+                if sm_count >= chat_cap:
                     break
 
             for ds_id, src_tag in (
@@ -359,26 +406,28 @@ def build_datasets(
             ):
                 oasst_pairs = extract_oasst_es_pairs(
                     load_dataset(ds_id, split="train", streaming=True),
-                    max_pairs=10000,
+                    max_pairs=oasst_cap,
                 )
                 for u, a in oasst_pairs:
-                    write_sft_doc(u, a, src_tag, "es")
+                    write_sft_doc(u, a, src_tag, "es", dedup_check=True)
 
             casual_count = 0
             for row in load_dataset("mariagrandury/SpanishCasualChat", split="train", streaming=True):
                 q = (row.get("question") or "").strip()
                 a = (row.get("answer") or "").strip()
                 if q and a:
-                    doc_str = f"<|user|>\n{q}\n<|assistant|>\n{a}\n<|end|>"
-                    if write_doc(doc_str, "es", allow_val=True) == 0:
+                    if not write_sft_doc(
+                        q, a, "spanish-casual-chat", "es", allow_val=True, dedup_check=True
+                    ):
                         continue
-                    sft_pairs.append({"user": q, "assistant": a, "source": "spanish-casual-chat"})
+                    # Se repiten a proposito 2 veces mas (sin dedup) para reforzar conversacion casual.
                     for _ in range(2):
-                        write_sft_doc(q, a, "spanish-casual-chat", "es", allow_val=False)
+                        write_sft_doc(q, a, "spanish-casual-chat", "es", allow_val=False, dedup_check=False)
                     casual_count += 1
-                    if casual_count >= 5000:
+                    if casual_count >= casual_cap:
                         break
 
+        py_count = 0
         for idx, row in enumerate(load_dataset("iamtarun/python_code_instructions_18k_alpaca", split="train", streaming=True)):
             inst = (row.get("instruction") or "").strip()
             inp = (row.get("input") or "").strip()
@@ -387,9 +436,13 @@ def build_datasets(
                 u = f"{inst}\n\nInput:\n{inp}" if inp else inst
                 a = out if "```" in out else f"```python\n{out}\n```"
                 doc_str = f"<|user|>\n{u}\n<|assistant|>\n{a}\n<|end|>"
-                if write_doc(doc_str, "code", allow_val=True) > 0 and idx < 12000:
+                if write_doc(doc_str, "code", allow_val=True, dedup_check=True) > 0 and py_count < py_cap:
                     sft_pairs.append({"user": u, "assistant": a, "source": "python-18k"})
+                    py_count += 1
+                if py_count >= py_cap:
+                    break
 
+        codealpaca_count = 0
         for idx, row in enumerate(load_dataset("sahil2801/CodeAlpaca-20k", split="train", streaming=True)):
             inst = (row.get("instruction") or "").strip()
             inp = (row.get("input") or "").strip()
@@ -397,11 +450,15 @@ def build_datasets(
             if inst and out:
                 u = f"{inst}\n\nInput:\n{inp}" if inp else inst
                 doc_str = f"<|user|>\n{u}\n<|assistant|>\n{out}\n<|end|>"
-                if write_doc(doc_str, "code", allow_val=True) > 0 and idx < 8000:
+                if write_doc(doc_str, "code", allow_val=True, dedup_check=True) > 0 and codealpaca_count < codealpaca_cap:
                     sft_pairs.append({"user": u, "assistant": out, "source": "codealpaca-20k"})
+                    codealpaca_count += 1
+                if codealpaca_count >= codealpaca_cap:
+                    break
 
+        tb_count = 0
         for idx, row in enumerate(load_dataset("TokenBender/code_instructions_122k_alpaca_style", split="train", streaming=True)):
-            if idx >= 70000:
+            if idx >= tokenbender_scan or tb_count >= tokenbender_cap:
                 break
             inst = (row.get("instruction") or "").strip()
             inp = (row.get("input") or "").strip()
@@ -409,18 +466,21 @@ def build_datasets(
             if inst and out:
                 u = f"{inst}\n\nInput:\n{inp}" if inp else inst
                 doc_str = f"<|user|>\n{u}\n<|assistant|>\n{out}\n<|end|>"
-                if write_doc(doc_str, "code", allow_val=True) > 0 and idx < 20000:
+                if write_doc(doc_str, "code", allow_val=True, dedup_check=True) > 0:
                     sft_pairs.append({"user": u, "assistant": out, "source": "tokenbender-code"})
+                    tb_count += 1
 
+        evol_count = 0
         for idx, row in enumerate(load_dataset("nickrosh/Evol-Instruct-Code-80k-v1", split="train", streaming=True)):
-            if idx >= 35000:
+            if idx >= evol_scan or evol_count >= evol_cap:
                 break
             inst = (row.get("instruction") or "").strip()
             out = (row.get("output") or "").strip()
             if inst and out:
                 doc_str = f"<|user|>\n{inst}\n<|assistant|>\n{out}\n<|end|>"
-                if write_doc(doc_str, "code", allow_val=True) > 0 and idx < 12000:
+                if write_doc(doc_str, "code", allow_val=True, dedup_check=True) > 0:
                     sft_pairs.append({"user": inst, "assistant": out, "source": "evol-code"})
+                    evol_count += 1
 
         for _ in range(15):
             for u, a in DEFAULT_HANDCRAFTED_QA:
@@ -475,7 +535,7 @@ def build_datasets(
     )
 
 
-def main(argv=None):
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Construye datasets y tokenizador BPE para MiLLM-Studio.")
     parser.add_argument("--work_dir", default="/content/mi_llm")
     parser.add_argument("--wiki_mb", type=int, default=220)
@@ -493,6 +553,24 @@ def main(argv=None):
         default=2.0,
         help="MB reservados como split held-out (val_tokens.bin + val_heldout.txt; 0 = desactivar).",
     )
+    parser.add_argument("--es_mb", type=int, default=60, help="MB máximos de texto español para entrenar el tokenizador BPE (default 60).")
+    parser.add_argument("--code_mb", type=int, default=60, help="MB máximos de código para entrenar el tokenizador BPE (default 60).")
+    parser.add_argument("--sft_per_source", type=int, default=30000, help="Tope de pares SFT por fuente de chat (UltraChat/SmolTalk; default 30000).")
+    parser.add_argument("--oasst_max", type=int, default=12000, help="Tope de pares SFT por OASST1/2 (default 12000).")
+    parser.add_argument("--casual_max", type=int, default=6000, help="Tope de pares de SpanishCasualChat (default 6000).")
+    parser.add_argument("--code_sft_max", type=int, default=60000, help="Tope total de ejemplos SFT de código, repartido proporcionalmente (default 60000).")
+    parser.add_argument(
+        "--no_dedup",
+        dest="dedup",
+        action="store_false",
+        help="Desactiva la deduplicación por SHA-1 de documentos externos y pares SFT.",
+    )
+    parser.set_defaults(dedup=True)
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
     args, _ = parser.parse_known_args(argv)
     build_datasets(
         args.work_dir,
@@ -501,6 +579,13 @@ def main(argv=None):
         args.custom_jsonl,
         profile=args.profile,
         val_mb=args.val_mb,
+        dedup=args.dedup,
+        es_mb=args.es_mb,
+        code_mb=args.code_mb,
+        sft_per_source=args.sft_per_source,
+        oasst_max=args.oasst_max,
+        casual_max=args.casual_max,
+        code_sft_max=args.code_sft_max,
     )
 
 

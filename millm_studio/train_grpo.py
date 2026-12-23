@@ -13,6 +13,7 @@ import tempfile
 from typing import List, Optional, Tuple
 
 from .grpo_tasks import CodingTask, EVAL_TASKS, GRPO_TASKS, TRAIN_TASKS
+from .metrics import append_metric_jsonl
 from .train_pretrain import export_fp16_with_chunks
 
 CODING_TASKS = GRPO_TASKS
@@ -40,7 +41,6 @@ _ALLOWED_IMPORT_ROOTS = frozenset(
         "json",
         "math",
         "numbers",
-        "operator",
         "random",
         "re",
         "statistics",
@@ -61,6 +61,7 @@ _FORBIDDEN_NAMES = frozenset(
         "__file__",
         "__package__",
         "__cached__",
+        "attrgetter",
         "breakpoint",
         "compile",
         "delattr",
@@ -73,8 +74,10 @@ _FORBIDDEN_NAMES = frozenset(
         "hasattr",
         "help",
         "input",
+        "itemgetter",
         "locals",
         "memoryview",
+        "methodcaller",
         "open",
         "quit",
         "setattr",
@@ -86,6 +89,7 @@ _FORBIDDEN_ATTR_NAMES = frozenset(
     {
         "ag_code",
         "ag_frame",
+        "attrgetter",
         "cr_code",
         "cr_frame",
         "f_back",
@@ -98,6 +102,8 @@ _FORBIDDEN_ATTR_NAMES = frozenset(
         "func_globals",
         "gi_code",
         "gi_frame",
+        "itemgetter",
+        "methodcaller",
         "tb_frame",
         "tb_next",
     }
@@ -110,8 +116,7 @@ import sys
 
 
 def _main():
-    with open(sys.argv[1], "r", encoding="utf-8") as fh:
-        payload = json.load(fh)
+    payload = json.load(sys.stdin)
     code = payload["code"]
     tests = payload["tests"]
     token = payload["token"]
@@ -230,29 +235,29 @@ def _run_solution_isolated(
     timeout_s: float,
 ) -> Tuple[Optional[int], Optional[List[str]], Optional[str]]:
     """Ejecuta el código en un subproceso aislado y lee el resultado de un archivo privado."""
-    with tempfile.TemporaryDirectory(prefix="millm_grpo_") as tmp:
-        runner_path = os.path.join(tmp, "runner.py")
-        payload_path = os.path.join(tmp, "payload.json")
+    with tempfile.TemporaryDirectory(prefix="millm_grpo_ctrl_") as ctrl_tmp, tempfile.TemporaryDirectory(
+        prefix="millm_grpo_work_"
+    ) as work_tmp:
+        runner_path = os.path.join(ctrl_tmp, "runner.py")
         token = secrets.token_hex(16)
-        result_path = os.path.join(tmp, f"result_{secrets.token_hex(8)}.json")
+        result_path = os.path.join(ctrl_tmp, f"result_{secrets.token_hex(8)}.json")
         with open(runner_path, "w", encoding="utf-8") as fh:
             fh.write(_CHILD_RUNNER)
-        with open(payload_path, "w", encoding="utf-8") as fh:
-            json.dump(
-                {
-                    "code": code,
-                    "tests": list(tests),
-                    "token": token,
-                    "result_path": result_path,
-                },
-                fh,
-                ensure_ascii=False,
-            )
+        payload_json = json.dumps(
+            {
+                "code": code,
+                "tests": list(tests),
+                "token": token,
+                "result_path": result_path,
+            },
+            ensure_ascii=False,
+        )
 
         try:
             subprocess.run(
-                [sys.executable, "-I", runner_path, payload_path],
-                cwd=tmp,
+                [sys.executable, "-I", runner_path],
+                input=payload_json,
+                cwd=work_tmp,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -331,6 +336,10 @@ def run_grpo(args):
     from tokenizers import Tokenizer
     from .model import MiLLM
 
+    seed = int(getattr(args, "seed", 42))
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     tok = Tokenizer.from_file(os.path.join(args.work_dir, "tokenizer.json"))
     sft_ckpt = os.path.join(args.work_dir, "out", "millm_sft_fp16.pt")
@@ -346,6 +355,39 @@ def run_grpo(args):
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.99), weight_decay=0.0)
     train_tasks = TRAIN_TASKS
     eval_tasks = EVAL_TASKS
+
+    ckpt_path = os.path.join(args.work_dir, "checkpoints", "grpo_resume.pt")
+    if getattr(args, "reset_resume", False) and os.path.exists(ckpt_path):
+        os.remove(ckpt_path)
+    start_step = 0
+    resumed = False
+    if os.path.exists(ckpt_path):
+        ck = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+        model.load_state_dict(ck["model"])
+        opt.load_state_dict(ck["optimizer"])
+        start_step = int(ck.get("step", 0))
+        resumed = True
+        print(f">>> Reanudando GRPO en paso {start_step}/{args.steps}", flush=True)
+    os.makedirs(os.path.dirname(ckpt_path), exist_ok=True)
+
+    def save_resume(step_done: int) -> None:
+        tmp = ckpt_path + ".tmp"
+        torch.save(
+            {
+                "model": model.state_dict(),
+                "optimizer": opt.state_dict(),
+                "step": step_done,
+            },
+            tmp,
+        )
+        os.replace(tmp, ckpt_path)
+
+    save_every = int(getattr(args, "save_every", 5))
+    metrics_path = os.fspath(
+        getattr(args, "metrics_out", None)
+        or os.path.join(args.work_dir, "out", "grpo_metrics.jsonl")
+    )
+    last_saved_step = start_step if resumed else -1
 
     def measure_pass1(tasks: Tuple[CodingTask, ...]) -> float:
         model.eval()
@@ -365,7 +407,9 @@ def run_grpo(args):
     before_p1 = measure_pass1(eval_tasks)
     print(f">>> Benchmark GRPO ANTES de auto-práctica: pass@1 = {before_p1 * 100:.1f}%", flush=True)
 
-    for step in range(1, args.steps + 1):
+    final_step = start_step
+    for step in range(start_step + 1, args.steps + 1):
+        final_step = step
         task = train_tasks[(step - 1) % len(train_tasks)]
         prompt_str = f"<|user|>\n{task.prompt}\n<|assistant|>\n"
         prompt_ids = tok.encode(prompt_str).ids
@@ -388,6 +432,9 @@ def run_grpo(args):
         if float(std) < 1e-6:
             if step % 10 == 0:
                 print(f"GRPO Step [{step}/{args.steps}] | mean_reward: {float(r_tensor.mean()):.3f} (sin varianza)", flush=True)
+            if save_every > 0 and step % save_every == 0:
+                save_resume(step)
+                last_saved_step = step
             continue
 
         advs = (r_tensor - r_tensor.mean()) / (std + 1e-6)
@@ -422,10 +469,27 @@ def run_grpo(args):
                 f"max_reward: {float(r_tensor.max()):.3f} | pg_loss: {total_pg_loss:.4f}",
                 flush=True,
             )
+            append_metric_jsonl(
+                metrics_path,
+                {
+                    "event": "train_grpo",
+                    "step": step,
+                    "steps": args.steps,
+                    "mean_reward": round(float(r_tensor.mean()), 6),
+                    "max_reward": round(float(r_tensor.max()), 6),
+                    "pg_loss": round(total_pg_loss, 6),
+                },
+            )
 
+        if save_every > 0 and step % save_every == 0:
+            save_resume(step)
+            last_saved_step = step
+
+    if last_saved_step != final_step:
+        save_resume(final_step)
     after_p1 = measure_pass1(eval_tasks)
     print(f">>> Benchmark GRPO DESPUÉS de auto-práctica: pass@1 = {after_p1 * 100:.1f}%", flush=True)
-    export_fp16_with_chunks(model, cfg, out_pt, args.steps, chunk_mb=chunk_mb)
+    export_fp16_with_chunks(model, cfg, out_pt, final_step, chunk_mb=chunk_mb)
 
 
 def main(argv=None):
@@ -435,6 +499,23 @@ def main(argv=None):
     parser.add_argument("--group_size", type=int, default=4)
     parser.add_argument("--lr", type=float, default=1e-5)
     parser.add_argument("--kl_beta", type=float, default=0.04)
+    parser.add_argument("--seed", type=int, default=42, help="Semilla de entrenamiento (default 42).")
+    parser.add_argument(
+        "--save_every",
+        type=int,
+        default=5,
+        help="Guardar checkpoint reanudable cada N pasos (0 = solo al final).",
+    )
+    parser.add_argument(
+        "--reset_resume",
+        action="store_true",
+        help="Ignora y borra checkpoints/grpo_resume.pt antes de entrenar.",
+    )
+    parser.add_argument(
+        "--metrics_out",
+        default=None,
+        help="JSONL de métricas (default: <work_dir>/out/grpo_metrics.jsonl).",
+    )
     parser.add_argument(
         "--verifier_timeout",
         type=float,

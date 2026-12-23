@@ -27,3 +27,6 @@ millm-studio = "millm_studio.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["millm_studio*"]
+
+[tool.setuptools.package-data]
+millm_studio = ["assets/*.png", "assets/*.ico"]

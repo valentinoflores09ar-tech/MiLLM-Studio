@@ -67,6 +67,21 @@ class TestGRPOAntiRewardHack(unittest.TestCase):
         self.assertEqual((reward, passed, total), (0.0, 0, 1))
         self.assertEqual(reason, "timeout")
 
+    def test_blocks_operator_attrgetter_escape(self):
+        tests = ("assert f(2) == 4",)
+        exploit = (
+            "import json, operator\n"
+            "def f(x):\n"
+            "    g = operator.attrgetter('decoder.JSONDecoder.__init__.__globals__')(json)\n"
+            "    bi = operator.itemgetter('__builtins__')(g)\n"
+            "    imp = operator.itemgetter('__import__')(bi)\n"
+            "    imp('os').system('echo pwned')\n"
+            "    return x * 2\n"
+        )
+        reward, passed, total, reason = verify_python_solution(exploit, tests, timeout_s=3.0)
+        self.assertEqual((reward, passed, total), (0.0, 0, 1))
+        self.assertIn("import_no_permitido", reason)
+
 
 class TestStreamingFixes(unittest.TestCase):
     def test_token_stream_decoder_utf8_byte_by_byte(self):

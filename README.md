@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.jpg" alt="MiLLM-Studio — laboratorio abierto de modelos de lenguaje" width="460" />
+</p>
+
 # MiLLM-Studio
 
 **Plataforma open-source completa para diseñar, tokenizar, pre-entrenar, alinear, fusionar, evaluar y ejecutar Modelos Fundacionales de Lenguaje (LLMs) 100 % desde cero en español y programación**, combinando investigación reproducible en **PyTorch + NumPy** con un estudio y tokenizador nativos en **Rust** (`millm.exe` y `millm-tokenizer.exe`), pensada para entrenar en la nube (**Google Colab** / GPU Cloud) y ejecutarse cómodamente desde una **PC de 4 GB de RAM sin tarjeta gráfica dedicada**.
@@ -12,7 +16,7 @@
 4. [Estudio Nativo en Rust (`millm.exe` y `millm-tokenizer.exe`) y Sistema BYOK](#4-estudio-nativo-en-rust-millmexe-y-millm-tokenizerexe-y-sistema-byok)
 5. [Portal Web (`MiLLM-Web`) y Despliegue Público Gratuito](#5-portal-web-millm-web-y-despliegue-público-gratuito)
 6. [Resultados Medidos y Diagnóstico Honesto de Modelos](#6-resultados-medidos-y-diagnóstico-honesto-de-modelos)
-7. [Catálogo Completo de las 42 Recetas (`training_scripts/`)](#7-catálogo-completo-de-las-42-recetas-training_scripts)
+7. [Catálogo Completo de las 47 Recetas (`training_scripts/`)](#7-catálogo-completo-de-las-47-recetas-training_scripts)
 8. [Hoja de Ruta Completa (Fases 1 a 8, Horizonte DeepSeek y Plan de Retome)](#8-hoja-de-ruta-completa-fases-1-a-8-horizonte-deepseek-y-plan-de-retome)
 9. [Estructura del Proyecto, Archivo Histórico (`legacy/`) y Pruebas](#9-estructura-del-proyecto-archivo-histórico-legacy-y-pruebas)
 10. [Datasets y Licencias Verificadas](#10-datasets-y-licencias-verificadas)
@@ -24,10 +28,10 @@
 
 La gran mayoría de los proyectos locales para IA se limitan a descargar un modelo ajeno ya entrenado y ponerle una pantalla encima. **`MiLLM-Studio` hace exactamente lo contrario:** construye **cada pieza del stack LLM desde cero, con código auditable, pesos 100 % propios y métricas científicas reproducibles**:
 
-- **Tokenizador propio (`Byte-Level BPE`):** entrenado específicamente sobre español y código (hasta `45 MB` por fuente), tanto en Python como en binario nativo Rust (`crates/millm-tokenizer/`).
+- **Tokenizador propio (`Byte-Level BPE`):** entrenado específicamente sobre español y código (hasta `60 MB` por fuente), tanto en Python como en binario nativo Rust (`crates/millm-tokenizer/`).
 - **Arquitectura Transformer moderna desde cero (`millm_studio/model.py`):** Decoder con *Grouped-Query Attention* (`GQA`), rotaciones posicionales `RoPE` con escalado lineal y `YaRN`, activaciones `SwiGLU`, normalización `RMSNorm`, estabilidad **`QK-Norm` + `z-Loss`**, mezcla de expertos **`SparseMoE`** y soporte de caché KV cuantizada en `int8`.
 - **Pipeline completo de entrenamiento y post-entrenamiento:** empaquetado binario `uint16` sin *padding*, optimizador híbrido **`Muon + AdamW`**, SFT conversacional multi-turno con máscara `-100`, **LoRA**, alineación por preferencias (**DPO**), aprendizaje por refuerzo verificable (**GRPO** con ejecución AST real en Python), razonamiento explícito **`<think>...</think>`** estilo R1 y fusión **Branch-Train-Merge (`BTM`)** (*Linear, SLERP, Task Arithmetic, TIES, DARE-TIES*).
-- **Evaluación científica sin autoengaño:** split *held-out* determinístico de bytes (`--val_mb`), **`val_bpb`** (*bits per byte*, invariante al tamaño del vocabulario), `val_ppl`, rúbrica automatizada de `20` prompts fijos (`eval/golden_prompts.json`), `distinct-2` anti-repetición y verificación de paridad tensor a tensor contra **GGUF v3** (`llama.cpp` / Ollama).
+- **Evaluación científica sin autoengaño:** split *held-out* determinístico de bytes (`--val_mb`), **`val_bpb`** (*bits per byte*, invariante al tamaño del vocabulario), `val_ppl`, rúbrica automatizada de `30` prompts fijos (`eval/golden_prompts.json`), `distinct-2` anti-repetición y verificación de paridad tensor a tensor contra **GGUF v3** (`llama.cpp` / Ollama).
 
 ### Transparencia científica por escala
 
@@ -81,6 +85,7 @@ Tenés dos caminos en local:
 python -B -m millm_studio export-safetensors --ckpt ./modelos/modelo.pt --out ./modelos/modelo.safetensors --dtype f16
 
 # 2. Exportar a GGUF v3 + Modelfile listo para Ollama / llama.cpp
+#    Cuantizaciones soportadas: f32, f16, q8_0 y q4_0 (bloques de 32; fallback F16 si la última dimensión no es múltiplo de 32)
 python -B -m millm_studio export-gguf --ckpt ./modelos/modelo.safetensors --tokenizer ./modelos/tokenizer.json --out ./modelos/millm-es-q8_0.gguf --quant q8_0 --modelfile ./modelos/Modelfile --chunk_mb 0
 ollama create millm-es -f ./modelos/Modelfile
 ollama run millm-es
@@ -88,7 +93,7 @@ ollama run millm-es
 # 3. Verificar paridad matemática tensor por tensor (arch=qwen3, umbral max_abs_diff < 0.02)
 python -B tools/verify_gguf_parity.py --ckpt ./modelos/modelo.safetensors --tokenizer ./modelos/tokenizer.json --gguf ./modelos/millm-es-q8_0.gguf --quant q8_0
 
-# 4. Evaluar calidad científica real (20 prompts golden + código AST + val_bpb + distinct-2)
+# 4. Evaluar calidad científica real (30 prompts golden + código AST + val_bpb + distinct-2)
 python -B -m millm_studio eval --mode numpy --model_dir ./modelos --ckpts modelo.safetensors --golden --val_bin ./data/val_tokens.bin --val_meta ./data/val_meta.json --out_md reporte_eval.md
 ```
 
@@ -136,37 +141,44 @@ Cifras exactas calculadas para `MiLLM` (`embeddings` compartidos con `lm_head`, 
 | **`88M`** | `85,741,824` | `768 / 12 / 12:2 / 2048 / 16.384 / 1024` | `163.5 MB` / `100.3 MB` / `58.9 MB` | `12.0 / 6.0 MiB` | **Inferencia OK:** `Q8_0` (~`100 MB`) es **3× más rápido** que `Q4_K_M` en CPUs sin AVX2. Merge multi-rama usar Rust streaming `< 200 MB` | `L4` (`bf16`, ~`20k tok/s`) o `T4` (`fp16`) |
 | **`120M`** | `122,710,784` | `768 / 16 / 12:4 / 2304 / 16.384 / 1024` | `234.1 MB` / `124.1 MB` / `67.9 MB` | `32.0 / 16.0 MiB` | **Solo inferencia cuantizada** (`GGUF` o NumPy `int8`). Merge `fp32` requiere Rust *streaming* o Colab | `A100` o `L4` (`bf16` + `--grad_checkpoint`) |
 | **`150M`** | `148,667,264` | `896 / 16 / 14:2 / 2432 / 16.384 / 1024` | `283.6 MB` / `150.3 MB` / `82.2 MB` | `16.0 / 8.0 MiB` | **Solo inferencia cuantizada** (`GGUF` o NumPy `int8`) | `A100` o `L4` (`bf16` + `--grad_checkpoint`) |
-| **`250M` (`→ 300M`)** | `246,982,016` *(base `250M`)* | `1024 / 19 / 16:4 / 2816 / 32.000 / 2048` | `471.1 MB` / `249.7 MB` / `136.6 MB` | `76.0 / 38.0 MiB` | **`GGUF Q4/Q8_0`** entra ajustado en `4 GB`; ideal **`8–16 GB RAM`** para comodidad y entrenamiento | **`A100`** (`bf16` + `--grad_checkpoint` + `--compile` + backup Drive) |
+| **`250M`** | `246,982,016` | `1024 / 19 / 16:4 / 2816 / 32.000 / 2048` | `471.1 MB` / `249.7 MB` / `136.6 MB` | `76.0 / 38.0 MiB` | **`GGUF Q4/Q8_0`** entra ajustado en `4 GB`; ideal **`8–16 GB RAM`** | **`A100`** (`bf16` + `--grad_checkpoint` + `--compile` + Drive) |
+| **`300M` (`v3` objetivo)** | `303,353,856` | `1024 / 24 / 16:4 / 2816 / 32.000 / 2048` | `578.6 MB` / `306.7 MB` / `167.8 MB` | `96.0 / 48.0 MiB` | **`GGUF Q4_0` (`~168 MB`)** entra en `4 GB` (`ctx <= 1024`); **`Q8_0` (`~307 MB`)** ideal en **`8–64 GB RAM`** y **`MiLLM-Box`** Android | **`A100 40/80 GB`** (receta `47`: WSD cooldown + SFT 1 época + DPO + R1 + Drive) |
 
 ### Estado actual de capacidades del motor Python/PyTorch
 
 | Estado | Área | Módulos y alcance real |
 | :--- | :--- | :--- |
 | **Estable** | Core Transformer, Datos y Tokenizador | `model.py`, `muon.py`, `tokenizer_train.py`, `data_pipeline.py` (`--profile v1|v2`, `--val_mb`), `train_pretrain.py`, `train_sft.py` (completo y `lora.py`), `metrics.py` (`val_bpb`, `metrics.jsonl`). |
-| **Estable** | Formatos seguros, GGUF, Evaluación y UI Local | `safetensors_io.py` (sin `pickle`), `export_gguf.py` (`f32`/`f16`/`q8_0`, mapeo `qwen3`/`llama`, `--modelfile`, `--chunk_mb`), `tools/verify_gguf_parity.py`, `numpy_engine.py` (`fp32`/`int8`), `benchmark.py` (`--golden`), `chat_cli.py` (`/pensar`, `/debug`, ANSI Windows seguro), `web_ui.py` (`127.0.0.1:7860`), `tui_dashboard.py`. |
+| **Estable** | Formatos seguros, GGUF, Evaluación y UI Local | `safetensors_io.py` (sin `pickle`), `export_gguf.py` (`f32`/`f16`/`q8_0`/`q4_0`, mapeo `qwen3`/`llama`, `--modelfile`, `--chunk_mb`), `tools/verify_gguf_parity.py`, `numpy_engine.py` (`fp32`/`int8`), `benchmark.py` (`--golden`), `chat_cli.py` (`/pensar`, `/debug`, ANSI Windows seguro), `web_ui.py` (`127.0.0.1:7860`), `tui_dashboard.py`. |
 | **Implementado** | Post-entrenamiento RL, Fusión BTM y Fase 4 | `train_dpo.py`, `train_grpo.py` + `grpo_tasks.py` (`40` tareas Python AST verificables), `train_reasoning.py` + `reasoning.py` (`<think>`), `merge_models.py` (`Linear`, `SLERP`, `Task Arithmetic`, `TIES`, `DARE-TIES`), **`SparseMoE`**, **`RoPE YaRN`** y **KV-cache `int8`** (`tests/test_phase4_moe_yarn.py` verdes; entrenamiento GPU completo de MoE/YaRN pendiente). |
-| **Verificado en CI** | Workspace Rust (`v2.0` + Tokenizador) | `crates/millm-studio/` y `crates/millm-tokenizer/` verificados en Colab CPU (`rust-1.100.1`, **`fmt=0`**, **`clippy=0`**, **`16/16` tests** verdes) y listos para compilación en la nube con `.github/workflows/rust-release.yml`. |
+| **Implementado** | Data Factory y Datasets Propios (Fases 6b y 7) | `data_factory.py` (dedup exacto + MinHash/LSH, naturalidad ES con motivos, sintéticos verificados, follow-ups y reporte), `feedback_datasets.py` (ingesta Arena/SFT/DPO/messages/correcciones con prioridad, salidas `sft_propio_es.jsonl`/`dpo_propio_es.jsonl`/`code_propio_es.jsonl` y reporte sin texto crudo), CLI `data-factory` y `feedback-datasets`, recetas `43`–`45` (`tests/test_data_factory.py` y `tests/test_feedback_datasets.py` verdes; entrenamiento real de `44` requiere GPU). |
+| **Implementado (working tree)** | Workspace Rust (`v2.0` + Motor Nativo + Copiloto BYOK + Tokenizador) | `crates/millm-studio/` (motor nativo GGUF v3 `F32/F16/Q4_0/Q8_0` sin `llama.cpp`, Copiloto BYOK Etapas 1–2 OpenAI/Gemini con 🟢/🟡 confirmaciones y `ColabHandoffBackend`, Pairing 6 dígitos loopback, icono `.ico` embebido vía `build.rs`, `update_check`) y `crates/millm-tokenizer/` (BPE nativo). Listos para compilación multi-PC en `.github/workflows/rust-release.yml` y `notebooks/MiLLM_Build_All_Colab.ipynb`. |
 
 ---
 
 ## 4. Estudio Nativo en Rust (`millm.exe` y `millm-tokenizer.exe`) y Sistema BYOK
+
+> Documento dedicado al ejecutable, su estado actual y el diseño del copiloto BYOK: [`MILLM_EXE.md`](./MILLM_EXE.md).
 
 Como Windows en PCs de 4 GB de RAM no soporta compilar crates pesados localmente sin saturar memoria, **el código Rust vive en el repo y se compila gratis en GitHub Actions** ([.github/workflows/rust-release.yml](./.github/workflows/rust-release.yml)), generando binarios listos para descargar sin instalar Rust ni Python:
 
 - `millm.exe` (**Windows x64 Portable sin AVX2** — compatible con CPUs antiguos `SSE3/SSSE3`, **Windows x64 AVX2**, y binario **Linux x64**).
 - `millm-tokenizer.exe` (tokenizador Byte-Level BPE 100 % independiente).
 
-### Lo que ya está implementado y verificado en Rust (`v2.0`)
+### Lo que ya está implementado en Rust (`v2.0` working tree)
 
-1. **`crates/millm-studio/` — 5 subcomandos reales (`src/main.rs`):**
-   - `millm serve`: servidor HTTP OpenAI compatible (`axum` + `rust-embed`) exponiendo `/health`, `/v1/models` y `/v1/chat/completions` (JSON y streaming SSE), con filtro anti-DNS rebinding en `Host`/`Origin` (incluyendo CORS acotado a `localhost` para `MiLLM-Web`) y puente a `llama-cli`/`llama-completion` cuando esté disponible.
-   - `millm merge`: **Merge BTM en *streaming*** usando `safetensors` + **`memmap2`**. Lee y mezcla tensor por tensor (`Linear`, `SLERP`, `Task Arithmetic`, `TIES`, `DARE-TIES`), manteniendo en RAM **un solo tensor por vez (`< 200 MB`)** — permitiendo fusionar modelos `120M–250M+` en PCs de 4 GB donde NumPy `fp32` haría OOM.
+1. **`crates/millm-studio/` — 6 subcomandos reales (`src/main.rs`) + motor nativo + Copiloto BYOK:**
+   - `millm serve`: servidor HTTP OpenAI compatible (`axum` + `rust-embed`) exponiendo `/health`, `/api/hardware`, `/v1/models`, `/v1/chat/completions` (JSON y SSE), `/api/copilot/*`, `/api/pairing/*` y `/api/update-check`, con filtro anti-DNS rebinding en `Host`/`Origin` (aceptando loopback + `https://millm-studio-web.web.app`) y cadena `AutoBackend`: **motor nativo Rust GGUF v3** → `llama-cli` fallback → vista previa.
+   - `millm generate`: inferencia 100 % nativa en Rust sobre `.gguf` (`F32`, `F16`, `Q4_0`, `Q8_0`, GQA, QK-Norm, RoPE linear, SwiGLU, KV-cache incremental, X-Ray por token), sin Python ni `llama.cpp`.
+   - `millm merge`: **Merge BTM en *streaming*** usando `safetensors` + **`memmap2`**. Lee y mezcla tensor por tensor (`Linear`, `SLERP`, `Task Arithmetic`, `TIES`, `DARE-TIES`), manteniendo en RAM **un solo tensor por vez (`< 200 MB`)** — permitiendo fusionar modelos `120M–300M+` en PCs de 4 GB donde NumPy `fp32` haría OOM.
    - `millm models`: inventario de checkpoints locales (`.gguf` / `.safetensors`) con chequeo de ajuste a RAM del equipo.
-   - `millm keygen`: generación y revocación de claves locales **`millm_sk_*`** almacenadas **únicamente como hash SHA-256** (verificación constante `subtle::ConstantTimeEq`).
+   - `millm keygen`: generación de claves locales **`millm_sk_*`** almacenadas **únicamente como hash SHA-256** (verificación constante `subtle::ConstantTimeEq`).
    - `millm verify-sha256`: verificación de integridad con canonicalización anti-*path traversal*.
-   - **Web UI embebida (`crates/millm-studio/web/index.html`):** Chat con `<think>` colapsable, **X-Ray Inspector** (entropía y Top-3 por token), **Split Compare** secuencial A vs B, **Model Manager**, **Colab Sync** leyendo `metrics.jsonl` y gestor de API Keys.
-2. **`crates/millm-tokenizer/` — 4 subcomandos reales (Fase 6 parcial):**
-   - `train`, `encode`, `decode` e `info` implementados en Rust puro con `5/5` tests unitarios verdes.
+   - **Copiloto BYOK (Etapas 1–2) y Pairing loopback:** `secrets.rs` (Windows Credential Manager con `keyring` en Windows / almacén `0600` en Linux headless / `InMemorySecretStore` en tests; cero secretos en logs o respuestas), `copilot/` (adaptadores OpenAI-compatible y Gemini, herramientas 🟢 `inspect_hardware` multi-PC 4–64 GB RAM, `list_models`, `read_metrics`, `run_status` y 🟡 con token único de confirmación + TTL `prepare_training_run`, `build_dataset_from_files`, `merge_btm`, `export_and_quantize`, `open_colab_notebook`, defensa anti prompt-injection, máx. 8 pasos y presupuesto), `compute/colab_handoff.rs` (`run.json` + URL oficial de Colab sin `colab.exe`), `runs.rs` y `pairing.rs` (código de 6 dígitos TTL 5 min para vincular `MiLLM-Web` ↔ `millm.exe`).
+   - **Icono Windows embebido (`build.rs`):** `winresource` incrusta `web/assets/favicon.ico` en `millm.exe` en compilaciones `windows-latest` (**Windows x64 Portable sin AVX2** para cualquier PC 64-bit, **Windows x64 AVX2**, y **Linux x64** + `SHA256SUMS.txt`).
+   - **Web UI embebida (`crates/millm-studio/web/index.html`):** Chat + `<think>` colapsable + **X-Ray Inspector**, pestaña **Copiloto BYOK** con confirmaciones, **Split Compare** secuencial A vs B, **Modelos y Hardware** (auto-adaptado 4–64 GB), **Merge Streaming**, **Colab Sync**, **Vincular Web (Pairing)**, gestor de **API Keys** y botón **Buscar actualización**.
+2. **`crates/millm-tokenizer/` — 4 subcomandos reales (Fase 6):**
+   - `train`, `encode`, `decode` e `info` en Rust puro con pre-tokenizador GPT-2 y carga directa desde GGUF (`from_gguf_parts`).
 
 ### Lo que sumaremos en `v2.1` y `v2.2` dentro de `millm.exe` (Roadmap UX + Autonomía)
 
@@ -207,10 +219,26 @@ En la carpeta paralela del Escritorio (`MiLLM-Web/`, **100 % HTML + CSS + JavaSc
 - **Vista `MiLLM Lab`:** carga local mediante `FileReader` (sin subir archivos a ningún servidor) para graficar curvas `train_loss`, `val_loss` y `val_bpb` de `metrics.jsonl` en `<canvas>` nativo y comparar reportes `release_gate.json`.
 - **Vista `Conexión y Auth`:** presets 1-clic (`MiLLM-Studio Rust :7860`, `llama.cpp server :8081`, `Ollama OpenAI :11434/v1`), Bearer Key `millm_sk_*`, **Google Identity Services (GIS)** + **Modo Invitado** y tema **Oscuro / Claro**.
 
-### Cómo publicarla por internet gratis para otros usuarios
+### Cómo publicarla por internet gratis y el ecosistema completo de 4 proyectos
 
-1. **Poner la página online (`$0`):** arrastrar `MiLLM-Web` a **Cloudflare Pages** (o activarla con **GitHub Pages**), obteniendo URL pública con HTTPS en minutos.
-2. **Conectar la página a GitHub Releases:** al hacer `git push` de `MiLLM-Studio`, [rust-release.yml](./.github/workflows/rust-release.yml) compila `millm.exe` y `millm-tokenizer.exe` y el botón de descarga queda operativo.
+**Estado actual:** el portal web está publicado en **<https://millm-studio-web.web.app>** (Firebase Hosting, proyecto `millm-studio-web`, plan gratuito). Para republicar cambios:
+
+```powershell
+cd C:\Users\valen\Desktop\MiLLM-Web
+firebase deploy --only hosting --project millm-studio-web
+```
+
+El ecosistema completo integra 4 productos complementarios (compilables en nube con **[notebooks/MiLLM_Build_All_Colab.ipynb](./notebooks/MiLLM_Build_All_Colab.ipynb)** y GitHub Actions):
+
+1. **`MiLLM-Studio` (`millm.exe` + motor Python/PyTorch):** entrenamiento desde cero (`53M` → `300M v3`), motor nativo GGUF en Rust (`Windows x64 Portable sin AVX2` para cualquier PC de 4–64 GB, `Windows x64 AVX2` y `Linux x64`), Copiloto BYOK y Pairing loopback.
+2. **`MiLLM-Web` (<https://millm-studio-web.web.app>):** portal público, Chat Studio, Arena A vs B, Laboratorio DPO, catálogo oficial `catalog.json` y documentación.
+3. **`MiLLM-Browser` (`MiLLM-browser/`):** navegador modular liviano en Rust (`tao` + `wry` + sandbox WASM + Vault cifrado + generador de módulos IA), diseñado para PCs modestas.
+4. **`MiLLM-Box` (`MiLLM-Box/`):** app Android nativa (Android 10–16, `arm64-v8a`, `llama.rn` con `mmap`) para correr GGUF locales en el teléfono, sincronizar `catalog.json` y recibir modelos recién entrenados en Colab mediante **Colab Live QR** (`millmbox://import`).
+
+Pasos generales y alternativas:
+
+1. **Poner la página online (`$0`):** `MiLLM-Web` ya incluye `firebase.json` y `.firebaserc` para **Firebase Hosting** (`firebase deploy --only hosting`). Alternativa equivalente: arrastrar `MiLLM-Web` a **Cloudflare Pages** (o publicarla con **GitHub Pages**), obteniendo URL pública con HTTPS en minutos. En Cloudflare Pages hay que excluir `README.md`, `docs/` y `propuesta-rediseno/` o usar un directorio de salida limpio.
+2. **Conectar la página a GitHub Releases:** al hacer `git push` de `MiLLM-Studio`, [rust-release.yml](./.github/workflows/rust-release.yml) compila `millm.exe` y `millm-tokenizer.exe` al publicar un tag `v*` y el botón de descarga queda operativo. Hoy el repo todavía no tiene releases publicados.
 3. **Levantar inferencia pública 24/7 (`$0`):** subir el archivo GGUF (`~100 MB`) + `millm_chat.jinja` a un **Hugging Face Space** con Docker + `llama-server` en CPU gratuita (16 GB RAM) y protegerlo con un **Cloudflare Worker** como proxy con validación real de JWT de Google Sign-In y *rate limit* por usuario (documentado también en `MiLLM-Web/docs/ARQUITECTURA_FASE5.md`).
 
 ---
@@ -245,9 +273,9 @@ En pruebas reales por terminal (`llama-cli.exe`), cuando una charla se alarga va
 
 ---
 
-## 7. Catálogo Completo de las 42 Recetas (`training_scripts/`)
+## 7. Catálogo Completo de las 47 Recetas (`training_scripts/`)
 
-Carpeta con **42 scripts numerados** (`01_…` a `42_…`) más `_common.py`. Cada script usa **solo stdlib** para validación (`--dry_run`), acepta argumentos extras de notebooks (`parse_known_args`) y ejecuta la CLI real (`python -m millm_studio ...`).
+Carpeta con **47 scripts numerados** (`01_…` a `47_…`) más `_common.py`. Cada script usa **solo stdlib** para validación (`--dry_run`), acepta argumentos extras de notebooks (`parse_known_args`) y ejecuta la CLI real (`python -m millm_studio ...`).
 
 ### Convenciones comunes
 
@@ -256,6 +284,8 @@ Carpeta con **42 scripts numerados** (`01_…` a `42_…`) más `_common.py`. Ca
 - **`--chunk_mb`:** tamaño máximo por fragmento `.partN` (default `50` en CLI; `45` en recetas largas; `0` desactiva `.partN`).
 - **`--verifier_timeout`:** límite por test AST en `GRPO` (`10.0s` en `10`, `5.0s` en `38`).
 - **`--fresh`:** limpia `checkpoints/pretrain_resume.pt` o `sft_resume.pt` antes de reiniciar (`05`, `07`, `08`, `09`, `28`, `29`, `31`, `32`).
+- **Reanudación atómica:** `pretrain`, `sft`, `reason`, `dpo` y `grpo` guardan su `checkpoints/<etapa>_resume.pt` (modelo, optimizador, scaler, paso y, en DPO, cursor/época) cada `--save_every` pasos y al cerrar; al arrancar retoman solos y `--reset_resume` los reinicia. `sft`/`reason`/`dpo`/`grpo` aceptan `--seed` y `--metrics_out` para registrar métricas por paso en JSONL.
+- **Datos más grandes y sin duplicados:** `data` entrena el BPE con hasta `60 MB` de español y `60 MB` de código, usa topes de `30.000` pares SFT por fuente (`60.000` en código, `12.000` OASST, `6.000` chat casual) y deduplica documentos/pares por SHA-1 (`--no_dedup` lo desactiva).
 
 ### 7.1 Preparación, Datos y Tokenizador (`01`–`04`, `22`, `25`–`27`, `33`)
 
@@ -266,7 +296,7 @@ Carpeta con **42 scripts numerados** (`01_…` a `42_…`) más `_common.py`. Ca
 | 03 | `03_datos_codigo_jsonl.py` | Genera JSONL propio en español: Python, JS, HTML/CSS y depuración. | Ninguna | `<work_dir>/data/code_sft_extra.jsonl` | < 1 min |
 | 04 | `04_curar_sft_codigo.py` | Filtra pares de código de `sft_chat.jsonl`, deduplica, suma extras de `03` y hace *staging* seguro. | `sft_chat.jsonl`, `tokenizer.json`, pretrain, extras | `/content/millm_code/data/sft_chat.jsonl`, `sft_codigo_problemas.jsonl` | 2–5 min |
 | 22 | `22_datos_razonamiento_es.py` | Genera `sft_razonamiento_es_multiturno.jsonl`: matemática/lógica `<think>`, `TRAIN_TASKS` sin fuga y multi-turno. | Ninguna (`datasets` con `--hf_mix`) | `<work_dir>/data/sft_razonamiento_es_multiturno.jsonl` | < 1 min (`2–4 min` con HF) |
-| 25 | `25_datos_v2_heldout_es.py` | `data --profile v2 --val_mb 2.0`: FineWeb-2 (`spa_Latn`), UltraChat/SmolTalk ES, OASST1/2, código + split *held-out*. | Ninguna (opcional `--custom_jsonl`) | `tokenizer.json`, `pretrain_tokens.bin`, `val_tokens.bin`, `val_meta.json` | 30–60 min |
+| 25 | `25_datos_v2_heldout_es.py` | `data --profile v2 --wiki_mb 320 --val_mb 4.0`: FineWeb-2 (`spa_Latn`), UltraChat/SmolTalk ES, OASST1/2, código + split *held-out*. | Ninguna (opcional `--custom_jsonl`) | `tokenizer.json`, `pretrain_tokens.bin`, `val_tokens.bin`, `val_meta.json` | 30–60 min |
 | 26 | `26_datos_curriculum_estrecho_es.py` | Generador 100 % stdlib estilo *TinyStories* en ES (relatos, diálogos, lógica y Python) sin fuga en held-out. | Ninguna (opcional `--train_tokenizer`) | `data/curriculum_estrecho_es.txt`, `curriculum_estrecho_sft.jsonl` | < 2 s CPU |
 | 27 | `27_tokenizer_bpe_custom.py` | Entrena tokenizador Byte-Level BPE (`--preset 8k\|12k\|16k\|32k`) y mide compresión `bytes/token`. | Archivos UTF-8 `--inputs` | `<work_dir>/tokenizer.json` + reporte | 1–5 min |
 | 33 | `33_datos_preferencias_dpo_es.py` | Generador stdlib de `150` pares DPO anti-bucles, identidad honesta, código seguro y `<think>` genuino. | Ninguna | `<work_dir>/data/dpo_preferencias_es.jsonl` | < 1 s CPU |
@@ -319,17 +349,27 @@ Carpeta con **42 scripts numerados** (`01_…` a `42_…`) más `_common.py`. Ca
 | 36 | `36_merge_ties_especialistas.py` | **TIES-Merging** (`--method ties --density 0.5`) con `knowledge` y `writing`. | `base` + ramas | `millm_final_ties_fp16.pt` | `>= 120M`: Colab / Rust *streaming* |
 | 37 | `37_merge_dare_ties_especialistas.py` | **DARE-TIES** (`--method dare_ties --density 0.5 --drop_rate 0.3 --seed 42`). | `base` + ramas | `millm_final_dare_ties_fp16.pt` | `>= 120M`: Colab / Rust *streaming* |
 
-### 7.6 Evaluación, Release y Pipelines Maestros (`16`, `23`, `38`–`40`)
+### 7.6 Evaluación, Release y Pipelines Maestros (`16`, `23`, `38`–`40`, `46`–`47`)
 
 | N° | Archivo | Qué hace / orquesta | Entrada / base | Salida | Costo / Notas |
 |----|---------|---------------------|----------------|--------|---------------|
 | 16 | `16_eval_comparativo.py` | `eval --mode local` comparando ramas en `general`, `codigo` y `razonamiento`. | `tokenizer.json` + checkpoints | `/content/reportes/eval_comparativo.md` | 5–15 min |
 | 23 | `23_pipeline_razonamiento_es_150m.py` | Pipeline integral hasta `<= 150M` (`148.7M`): `data → pretrain → sft → reason → export-gguf`. | `22_datos_razonamiento_es.py` | `millm_es_150m_reason_fp16.pt` + `.gguf` | 1.5–2 h (A100) / 4–5 h (L4) |
-| 38 | `38_eval_golden_y_val_bpb.py` | **Release Gate**: `20` prompts golden + tests AST + `val_bpb`/`val_ppl` sobre `val_tokens.bin` o `--val_text`. | `--model_dir`, `--ckpts` | `release_gate.md` + `release_gate.json` | 1–5 min CPU (`--int8`) |
+| 38 | `38_eval_golden_y_val_bpb.py` | **Release Gate**: `30` prompts golden + tests AST + `val_bpb`/`val_ppl` sobre `val_tokens.bin` o `--val_text`. | `--model_dir`, `--ckpts` | `release_gate.md` + `release_gate.json` | 1–5 min CPU (`--int8`) |
 | 39 | `39_exportar_release_hf_ollama.py` | Empaquetado HF + Ollama: `.safetensors` (`f16`), GGUF `q8_0`, `Modelfile` y `verify_gguf_parity.py`. | Checkpoint + `tokenizer.json` | `.safetensors`, `-q8_0.gguf`, `Modelfile` | < 1 min CPU |
 | 40 | `40_pipeline_btm_5_ramas_completo.py` | **Orquestador maestro BTM 5 ramas** (`--preset 53m\|88m\|120m\|150m`, `--merge_method ties\|dare_ties`, `--stage ...`). | `millm_studio` + recetas `22`, `33` | Pipeline completo hasta Release Gate | Por etapas T4/L4/A100 |
+| 46 | `46_pipeline_250m_a100_es.py` | Pipeline **`250m`** (`246.982.016` params: `1024 / 19 / 16:4 / 2816`, vocab `32k`, `seq=2048`): `--stage data\|pretrain\|sft\|reason\|gguf` (o `all`), SFT `1` época y `metrics_out` en SFT/razonamiento. | `millm_studio` + `22_datos_razonamiento_es.py` | `millm_es_250m_reason_fp16.pt` + `.gguf` | Solo A100 40/80 GB |
+| 47 | `47_pipeline_300m_a100_es.py` | **Pipeline objetivo `MiLLM-ES v3 300M`** (`303.353.856` params: `1024 / 24 / 16:4 / 2816`, vocab `32k`, `seq=2048`): `--stage data\|pretrain\|cooldown\|sft\|dpo\|reason\|eval\|gguf\|all`, WSD cooldown + SFT `1` época + DPO anti-repetición + R1 + Release Gate 30 golden + `.safetensors` + GGUF `q8_0`/`q4_0` + `Modelfile`. | `millm_studio` + `22` + `33` | `millm_es_300m_v3_fp16.pt`, `.safetensors`, `-q8_0.gguf`, `-q4_0.gguf`, `Modelfile` | Solo A100 40/80 GB |
 
-### Mapa y Orden Recomendado de Fusión (`1 → 42`)
+### 7.7 Data Factory y Datasets Propios Retroalimentados (`43`–`45`)
+
+| N° | Archivo | Qué hace / orquesta | Entrada / base | Salida | Costo / Notas |
+|----|---------|---------------------|----------------|--------|---------------|
+| 43 | `43_data_factory_es.py` | **Data Factory**: `millm_studio data-factory`, dedup exacto + MinHash/LSH (`5`-gramas, Jaccard ≈ `0.7`), filtro de naturalidad ES, sintéticos de Python verificados por `verify_python_solution` y multi-turno de seguimiento. | Autodetecta `sft_razonamiento_es_multiturno.jsonl`, `curriculum_estrecho_sft.jsonl` y `dpo_preferencias_es.jsonl` en `<work_dir>/data` (o `--input`, set semilla si no hay archivos). | `<out_dir>/sft_factory_es.jsonl`, `sft_factory_multiturn_es.jsonl`, `factory_report.json` | < 1 s CPU (Python puro); `--with_synthetic` agrega verificaciones aisladas |
+| 44 | `44_sft_1epoca_y_dpo_seguimiento.py` | **SFT de 1 época + DPO de seguimiento**: `sft --epochs 1` sobre el dataset curado y luego `dpo` con pares propios. | `<work_dir>/data/sft_chat.jsonl`, `tokenizer.json`, `out/millm_pretrain_fp16.pt`, `data/propios/dpo_propio_es.jsonl` (o `--dpo_data`/`--use_builtin`). | `out/millm_sft_fp16.pt`, `out/millm_dpo_fp16.pt`, `checkpoints/sft_resume.pt` | ~10–25 min SFT + ~5–15 min DPO (GPU L4/A100); local solo `--dry_run` |
+| 45 | `45_datasets_propios_retroalimentacion.py` | **Datasets propios curados**: `millm_studio feedback-datasets`, ingesta tolerante de Arena/SFT/DPO/messages/correcciones con prioridad humana > Arena > export > semilla y dedup por canal. | `--arena`, `--sft`, `--dpo`, `--messages`, `--corrections` (autodetecta en `<work_dir>/data` o usa set semilla determinista). | `<work_dir>/data/propios/`: `sft_propio_es.jsonl`, `dpo_propio_es.jsonl`, `code_propio_es.jsonl`, `feedback_report.json` | < 1 s CPU |
+
+### Mapa y Orden Recomendado de Fusión (`1 → 47`)
 
 ```text
 base  (/content/mi_llm/out/millm_pretrain_fp16.pt)
@@ -345,7 +385,7 @@ base  (/content/mi_llm/out/millm_pretrain_fp16.pt)
 
 Mapeo de nombres planos al descargar los `.pt` localmente (`--work_dir`): `base` → `millm_pretrain_fp16.pt`, `chat` → `millm_sft_fp16.pt`, `code1` → `millm_code_sft_fp16.pt`, `code2` → `millm_code_grpo_fp16.pt`, `knowledge` → `millm_knowledge_sft_fp16.pt`, `writing` → `millm_writing_sft_fp16.pt`, `reason`/`reason_largo` → `millm_reason_largo_fp16.pt`, `reason_corto` → `millm_reason_corto_fp16.pt`.
 
-*Notas:* `04` y `35` hacen *staging* seguro mediante `_common.prepare_specialist_work_dir`; `26` y `33` son 100 % determinísticos sin internet y nunca filtran ejemplos de validación ni `EVAL_TASKS`.
+*Notas:* `04` y `35` hacen *staging* seguro mediante `_common.prepare_specialist_work_dir`; `26` y `33` son 100 % determinísticos sin internet y nunca filtran ejemplos de validación ni `EVAL_TASKS`. Las recetas `43`→`44`→`45` cierran el ciclo de datos propios: `43` limpia y aumenta los datos (Data Factory), `44` entrena SFT de `1` época + DPO de seguimiento (GPU) y `45` cura los datasets resultantes para la siguiente iteración sin tocar `MiLLM-Web`.
 
 ---
 
@@ -359,14 +399,15 @@ Mapeo de nombres planos al descargar los `.pt` localmente (`--work_dir`): `base`
 - **Fase 3 — Salto a `MiLLM-ES v3` (`250M–300M`), Fluidez Conversacional y Hugging Face Hub:** 📅 **PRÓXIMA** (`~247M–300M` entrenado desde cero en `NVIDIA A100`/`H100` sobre **`2B–4B+` tokens limpios**, respaldo en Drive, cooldown WSD `31`, SFT `1` época variada + DPO + publicación oficial en HF Hub con `.safetensors`, `Q8_0`/`Q4_K_M` y Model Card).
 - **Fase 4 (`v3.0`) — `SparseMoE` Compacto y Contexto Largo `YaRN`:** ✅ **CÓDIGO Y RECETAS IMPLEMENTADAS (entrenamiento GPU pendiente)** (`SparseMoE` `~400M` totales / `~100M` activos, `RoPE YaRN` hasta `16K–32K+`, KV-cache `int8`, recetas `41` y `42`, `tests/test_phase4_moe_yarn.py` verdes).
 - **Fase 5 — `MiLLM-Web` (`MiLLM Studio & Arena ES`):** ✅ **COMPLETA EN ESCRITORIO** (`C:\Users\valen\Desktop\MiLLM-Web\`: Plataforma + descarga `.exe` + catálogos, Chat Studio multi-hilo, Arena A vs B ciega + Elo, Laboratorio DPO, MiLLM Lab canvas, GIS + Invitado + Oscuro/Claro).
-- **Fase 6 — Soberanía Total (100 % Herramientas Propias desde Cero):** 🚧 **PARCIALMENTE IMPLEMENTADA**
-  - Tokenizador BPE en Rust (`crates/millm-tokenizer/`): ✅ **IMPLEMENTADO Y VERIFICADO** (`5/5` tests).
-  - Motor de inferencia cuantizada `Q8_0`/`Q4_0` en Rust puro dentro de `millm.exe` (sin `llama.cpp`, Ollama ni Python): 📅 **PENDIENTE**.
-  - Datasets propios curados ES + código retroalimentados desde DPO/chat: 🚧 **EN PROGRESO**.
+- **Fase 6 — Soberanía Total (100 % Herramientas Propias desde Cero):** ✅ **IMPLEMENTADA EN WORKING TREE**
+  - Tokenizador BPE en Rust (`crates/millm-tokenizer/`): ✅ **IMPLEMENTADO Y VERIFICADO** (`7` tests, pre-tokenizador GPT-2 + `from_gguf_parts`).
+  - Motor de inferencia cuantizada `F32`/`F16`/`Q8_0`/`Q4_0` en Rust puro dentro de `millm.exe` (`gguf.rs`, `quant.rs`, `native_engine.rs`, `sampler.rs`, `millm generate`, sin `llama.cpp`, Ollama ni Python): ✅ **IMPLEMENTADO EN WORKING TREE (Fase 6a)** + Copiloto BYOK (Etapas 1–2) y Pairing loopback implementados.
+  - Datasets propios curados ES + código retroalimentados desde DPO/chat (Fase 6b, lado consumidor): ✅ **IMPLEMENTADO EN PYTHON** (`millm_studio/feedback_datasets.py`, CLI `feedback-datasets`, receta `45`; contrato futuro `--corrections` documentado, sin modificar `MiLLM-Web`).
 
 ### Fases Propuestas (`7 → 8`) y Horizonte Frontera
 
-- **Fase 7 *(Propuesta)* — Fábrica de Datos Limpios y Destilación Verificada (*Data Factory*):** deduplicación global `MinHash / LSH`, filtrado estricto de naturalidad en español eliminando anclas repetitivas, SFT en `1` sola época enseñando a **hablar y hacer preguntas básicas de seguimiento**, y pares sintéticos verificados por AST/rúbrica.
+- **Fase 7 *– Data Factory* — Fábrica de Datos Limpios y Destilación Verificada:** ✅ **IMPLEMENTADA EN PYTHON (entrenamiento GPU pendiente)** (`millm_studio/data_factory.py`: deduplicación exacta normalizada + `MinHash/LSH`, filtrado estricto de naturalidad en español con motivos y umbrales configurables, pares sintéticos de Python solo si `verify_python_solution == 1.0`, rúbrica ES determinista, follow-ups multi-turno y `factory_report.json`; CLI `data-factory`, receta `43`, tests `tests/test_data_factory.py`). El SFT en `1` sola época + DPO de seguimiento se orquesta en la receta `44` (entrenamiento real requiere GPU; en local se valida `--dry_run`).
+- **Fase 6b — Datasets Propios Retroalimentados (lado consumidor):** ✅ **IMPLEMENTADA EN PYTHON** (`millm_studio/feedback_datasets.py`, ingesta `--arena`/`--sft`/`--dpo`/`--messages`/`--corrections`, prioridad corrección humana > Arena > export > semilla, dedup exacto/MinHash, `code_propio_es.jsonl` solo con bloques Python parseables, `feedback_report.json` sin texto crudo ni rutas; CLI `feedback-datasets`, receta `45`, tests `tests/test_feedback_datasets.py`).
 - **Fase 8 *(Propuesta)* — Benchmark Público (`MiLLM-Bench ES`) y Despliegue Cloud 24/7:** publicación gratuita en **Cloudflare Pages / GitHub Pages**, inferencia continua en **Hugging Face Spaces (CPU 16 GB RAM)**, proxy **Cloudflare Worker** con Google JWT + *rate limit*, y batería pública de `100+` pruebas reales anti-alucinación.
 - **Horizonte Frontera *(Estándar DeepSeek — `1B → 7B+ MoE` & Agentes)*:** atención latente **MLA** (*Multi-Head Latent Attention*), **SparseMoE** con balanceo *aux-loss-free*, entrenamiento mixto `FP8`/`bf16` multi-GPU (`FSDP`/`TP`/`PP`), `YaRN 32K–128K`, RL verificable a escala en matemáticas y código, y herramientas agénticas nativas del modelo (**Function Calling JSON**, **Sandbox Python ejecutable**, **RAG local**, **búsqueda web verificada** y conectores **MCP**).
 
@@ -376,8 +417,8 @@ Mapeo de nombres planos al descargar los `.pt` localmente (`--work_dir`): `base`
    - **Principal hoy (`MiLLM-ES v2`, `88M`):** `C:\Users\valen\.gemini\antigravity\scratch\mi-llm-es-v2-chat\` (`Q8_0` `100.25 MB`, `Q4_K_M` `58.93 MB`, `.safetensors` `163.55 MB`) — para demostrar en clase y usar de referencia en Arena A vs B.
    - **Histórico (`MiLLM-Pro 53M`):** `C:\Users\valen\.gemini\antigravity\scratch\mi-llm-pro-53m\` (`1,855.7 MB`).
    - **Referencia externa (`MiniMind`):** `C:\Users\valen\.gemini\antigravity\scratch\minimind-modelo-entrenado\` (`64 MB`).
-2. **Entrenar `MiLLM-ES v3` (`~250M–300M`) 100 % desde cero en `NVIDIA A100` (o `H100` en cloud):** `2B–4B+` tokens limpios con respaldo en Google Drive + local, SFT `1` época multi-turno variada + DPO para hablar fluido y hacer preguntas básicas sin cambiar de tema.
-3. **Integrar el logo creado por Valentino:** cabecera + favicon en `MiLLM-Web`, ícono `.ico` en `millm.exe` y encabezado de este `README.md`.
+2. **Entrenar `MiLLM-ES v3` (`300M`, `303,353,856` params, receta `47`) 100 % desde cero en `NVIDIA A100` (o `H100` en cloud):** `2B–6B` tokens limpios con respaldo en Google Drive, WSD cooldown, SFT `1` época multi-turno variada + DPO + R1 + Colab Live QR para `MiLLM-Box`.
+3. **Logo creado por Valentino (integración completa):** ✅ encabezado de este `README.md` y carpeta `assets/` (`logo.jpg` + `logo-icon.png`), cabecera y favicon de la Web UI local Python (`millm_studio/web_ui.py` + `millm_studio/assets/`) y de la Web UI Rust embebida (`crates/millm-studio/web/assets/`), cabecera + pie + favicon de `MiLLM-Web`, e ícono `.ico` nativo de `millm.exe` vía `crates/millm-studio/build.rs` (`winresource`).
 4. **Publicar e inaugurar el ecosistema:** `git push` limpio a GitHub (`0` binarios) para disparar la compilación automática de `millm.exe` en **Releases**, desplegar `MiLLM-Web` y levantar el **Hugging Face Space** público.
 
 ---
@@ -389,6 +430,7 @@ MiLLM-Studio/
 ├── README.md                     # Documentación única y unificada del proyecto
 ├── LICENSE                       # Licencia MIT y cláusula estándar de exención de responsabilidad
 ├── pyproject.toml                # Empaquetado PEP 621 (dependencia runtime mínima: numpy)
+├── assets/                       # Marca del proyecto: logo.jpg (lockup completo) y logo-icon.png (isotipo)
 ├── .gitignore                    # Excluye .pt, .pth, .bin, .gguf, .safetensors, .part*, out/, checkpoints/
 ├── .github/workflows/
 │   ├── ci.yml                    # CI Ubuntu: compileall (incl. tools), unittest, validate_training_scripts
@@ -398,18 +440,19 @@ MiLLM-Studio/
 │   ├── millm-studio/             # Servidor OpenAI, merge BTM streaming, X-Ray, Web UI embebida (11 tests)
 │   └── millm-tokenizer/          # Tokenizador Byte-Level BPE nativo en Rust (train/encode/decode/info, 5 tests)
 ├── notebooks/
-│   └── MiLLM_Studio_Colab.ipynb  # Notebook autónomo oficial para entrenar/exportar en Colab
+│   ├── MiLLM_Studio_Colab.ipynb  # Notebook autónomo oficial para entrenar (`53m`/`150m`/`250m`/`300m`) + Colab Live QR
+│   └── MiLLM_Build_All_Colab.ipynb # Compilador turnkey en Colab CPU para MiLLM-Studio, MiLLM-Browser y MiLLM-Box APK
 ├── eval/
-│   └── golden_prompts.json       # 20 prompts fijos con rúbrica (chat, código Python, lógica, ES)
+│   └── golden_prompts.json       # 30 prompts fijos con rúbrica (chat, código Python, lógica, ES)
 ├── tools/
 │   └── verify_gguf_parity.py     # Verificación de paridad NumPy/.safetensors vs GGUF / llama.cpp
 ├── legacy/
 │   └── millm_core.py             # Núcleo histórico archivado (NO importar; ver nota debajo)
-├── training_scripts/             # 42 recetas numeradas (01..42) + _common.py
+├── training_scripts/             # 47 recetas numeradas (01..47) + _common.py
 ├── start_chat.bat / .sh          # Lanzadores chat terminal offline
 ├── start_web_ui.bat / .sh        # Lanzadores Web UI Python :7860
-├── millm_studio/                 # Paquete Python principal (cli, model, muon, data_pipeline, sft/dpo/grpo/reason, merge, export_gguf, numpy_engine...)
-└── tests/                        # Suite completa (114 tests stdlib unittest)
+├── millm_studio/                 # Paquete Python principal (cli, model, muon, data_pipeline, data_factory, feedback_datasets, sft/dpo/grpo/reason, merge, export_gguf, numpy_engine...)
+└── tests/                        # Suite completa (186 passed + 6 skipped con pytest; stdlib unittest)
 ```
 
 ### Archivo histórico `legacy/millm_core.py` *(NO importar)*
@@ -459,7 +502,7 @@ Consulta verificada contra la API de Hugging Face (`cardData.license`, `tags`) y
 | `OpenAssistant/oasst2` (`lang == "es"`) | Pretrain + SFT ES (≤10k) | `apache-2.0` | <https://huggingface.co/datasets/OpenAssistant/oasst2> | Uso comercial permitido conservando avisos Apache 2.0. |
 | `mariagrandury/SpanishCasualChat` | Pretrain + SFT ES casual (≤5k × 3) | `apache-2.0` | <https://huggingface.co/datasets/mariagrandury/SpanishCasualChat> | Dataset sintético de diálogo casual en español bajo Apache 2.0. |
 
-*Datos propios adicionales:* `DEFAULT_HANDCRAFTED_QA` y `DEFAULT_CASUAL_ANCHORS_ES` están definidos dentro de `millm_studio/data_pipeline.py` (sin licencia de terceros), y `--custom_jsonl` procesa archivos aportados bajo responsabilidad del usuario. Esta sección es informativa y no constituye asesoramiento legal formal.
+*Datos propios adicionales:* `DEFAULT_HANDCRAFTED_QA` y `DEFAULT_CASUAL_ANCHORS_ES` están definidos dentro de `millm_studio/data_pipeline.py` (sin licencia de terceros), `data_factory.py` y `feedback_datasets.py` (Fases 7 y 6b) son 100 % Python estándar + NumPy sin datasets externos nuevos ni licencias adicionales, y `--custom_jsonl` procesa archivos aportados bajo responsabilidad del usuario. Esta sección es informativa y no constituye asesoramiento legal formal.
 
 ---
 

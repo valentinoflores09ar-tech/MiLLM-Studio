@@ -8,6 +8,7 @@ import random
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .metrics import append_metric_jsonl
 from .train_pretrain import cosine_scale, export_fp16_with_chunks, resolve_amp_dtype
 
 DEFAULT_DPO_PAIRS: List[Dict[str, str]] = [
@@ -168,9 +169,10 @@ def run_dpo(args) -> int:
     if int(args.batch_size) <= 0 or int(args.grad_accum) <= 0:
         raise ValueError("--batch_size y --grad_accum deben ser > 0.")
 
-    torch.manual_seed(42)
+    seed = int(getattr(args, "seed", 42))
+    torch.manual_seed(seed)
     if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(42)
+        torch.cuda.manual_seed_all(seed)
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     tok_path = os.path.join(args.work_dir, "tokenizer.json")
@@ -227,22 +229,68 @@ def run_dpo(args) -> int:
             r_lbl[i, :kr] = torch.tensor(item["rejected_labels"][:kr], dtype=torch.long)
         return c_inp, c_lbl, r_inp, r_lbl
 
-    rng = random.Random(42)
-    order = list(range(len(encoded)))
-    rng.shuffle(order)
+    ckpt_path = os.path.join(args.work_dir, "checkpoints", "dpo_resume.pt")
+    if getattr(args, "reset_resume", False) and os.path.exists(ckpt_path):
+        os.remove(ckpt_path)
+
+    def _make_order(epoch_idx: int) -> List[int]:
+        order_local = list(range(len(encoded)))
+        random.Random(seed + epoch_idx).shuffle(order_local)
+        return order_local
+
+    start_step = 0
     cursor = 0
+    epoch = 0
+    resumed = False
+    if os.path.exists(ckpt_path):
+        ck = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+        model.load_state_dict(ck["model"])
+        opt.load_state_dict(ck["optimizer"])
+        scaler.load_state_dict(ck["scaler"])
+        start_step = int(ck.get("step", 0))
+        cursor = int(ck.get("cursor", 0))
+        epoch = int(ck.get("epoch", 0))
+        resumed = True
+        print(f">>> Reanudando DPO en paso {start_step}/{args.steps}", flush=True)
+    os.makedirs(os.path.dirname(ckpt_path), exist_ok=True)
+
+    order = _make_order(epoch)
+    cursor = max(0, min(cursor, len(order)))
+
+    def save_resume(step_done: int) -> None:
+        tmp = ckpt_path + ".tmp"
+        torch.save(
+            {
+                "model": model.state_dict(),
+                "optimizer": opt.state_dict(),
+                "scaler": scaler.state_dict(),
+                "step": step_done,
+                "cursor": cursor,
+                "epoch": epoch,
+            },
+            tmp,
+        )
+        os.replace(tmp, ckpt_path)
 
     def _next_batch():
-        nonlocal cursor
+        nonlocal cursor, epoch, order
         batch = []
         for _ in range(args.batch_size):
             if cursor >= len(order):
-                rng.shuffle(order)
+                epoch += 1
+                order = _make_order(epoch)
                 cursor = 0
             batch.append(encoded[order[cursor]])
             cursor += 1
         return _collate_pairs(batch)
 
+    save_every = int(getattr(args, "save_every", 25))
+    metrics_path = os.fspath(
+        getattr(args, "metrics_out", None)
+        or os.path.join(args.work_dir, "out", "dpo_metrics.jsonl")
+    )
+    last_saved_step = start_step if resumed else -1
+    final_step = start_step
     model.train()
     t0 = time.time()
     acc_loss = 0.0
@@ -250,7 +298,8 @@ def run_dpo(args) -> int:
     acc_margin = 0.0
     warmup = min(20, max(1, args.steps // 10))
 
-    for step in range(1, args.steps + 1):
+    for step in range(start_step + 1, args.steps + 1):
+        final_step = step
         scale = cosine_scale(step - 1, args.steps, warmup, 0.1)
         for pg in opt.param_groups:
             pg["lr"] = args.lr * scale
@@ -292,17 +341,39 @@ def run_dpo(args) -> int:
 
         if step % 10 == 0 or step == args.steps:
             denom = 10 if step % 10 == 0 else (step % 10)
+            elapsed_min = (time.time() - t0) / 60.0
+            mean_loss = acc_loss / denom
+            mean_acc = acc_correct / denom
+            mean_margin = acc_margin / denom
             print(
-                f"DPO Step [{step}/{args.steps}] | loss: {acc_loss / denom:.4f} | "
-                f"acc: {acc_correct / denom:.2%} | margin: {acc_margin / denom:+.4f} | "
-                f"elapsed: {(time.time() - t0) / 60:.1f}min",
+                f"DPO Step [{step}/{args.steps}] | loss: {mean_loss:.4f} | "
+                f"acc: {mean_acc:.2%} | margin: {mean_margin:+.4f} | "
+                f"elapsed: {elapsed_min:.1f}min",
                 flush=True,
+            )
+            append_metric_jsonl(
+                metrics_path,
+                {
+                    "event": "train_dpo",
+                    "step": step,
+                    "steps": args.steps,
+                    "loss": round(mean_loss, 6),
+                    "acc": round(mean_acc, 6),
+                    "margin": round(mean_margin, 6),
+                    "elapsed_min": round(elapsed_min, 3),
+                },
             )
             acc_loss = 0.0
             acc_correct = 0.0
             acc_margin = 0.0
 
-    export_fp16_with_chunks(model, cfg, out_pt, args.steps, chunk_mb=getattr(args, "chunk_mb", 50))
+        if save_every > 0 and step % save_every == 0:
+            save_resume(step)
+            last_saved_step = step
+
+    if last_saved_step != final_step:
+        save_resume(final_step)
+    export_fp16_with_chunks(model, cfg, out_pt, final_step, chunk_mb=getattr(args, "chunk_mb", 50))
     return 0
 
 
@@ -316,6 +387,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--beta", type=float, default=0.1)
     parser.add_argument("--batch_size", type=int, default=2)
     parser.add_argument("--grad_accum", type=int, default=4)
+    parser.add_argument("--seed", type=int, default=42, help="Semilla de entrenamiento (default 42).")
+    parser.add_argument(
+        "--save_every",
+        type=int,
+        default=25,
+        help="Guardar checkpoint reanudable cada N pasos (0 = solo al final).",
+    )
+    parser.add_argument(
+        "--reset_resume",
+        action="store_true",
+        help="Ignora y borra checkpoints/dpo_resume.pt antes de entrenar.",
+    )
+    parser.add_argument(
+        "--metrics_out",
+        default=None,
+        help="JSONL de métricas (default: <work_dir>/out/dpo_metrics.jsonl).",
+    )
     parser.add_argument(
         "--chunk_mb",
         type=int,

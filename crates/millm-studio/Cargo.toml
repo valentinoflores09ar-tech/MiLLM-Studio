@@ -2,6 +2,7 @@
 name = "millm-studio"
 version = "2.0.0-alpha.1"
 edition = "2021"
+build = "build.rs"
 license = "MIT"
 description = "Runtime local liviano en Rust para MiLLM-ES: API OpenAI, Web UI embebida y BTM Streaming Merger."
 
@@ -23,8 +24,10 @@ half = "2.4"
 memmap2 = "0.9"
 mime_guess = "2"
 rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rust-embed = "8"
 safetensors = "0.4"
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -33,6 +36,13 @@ thiserror = "1"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "signal", "sync", "rt-multi-thread"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+millm-tokenizer = { path = "../millm-tokenizer" }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [dev-dependencies]
 http-body-util = "0.1"

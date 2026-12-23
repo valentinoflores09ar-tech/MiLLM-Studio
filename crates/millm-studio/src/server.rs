@@ -1,31 +1,43 @@
 use std::convert::Infallible;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_stream::stream;
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::Event;
 use axum::response::{IntoResponse, Response, Sse};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::auth::{
-    generate_api_key, is_allowed_host, is_allowed_origin, load_key_store, resolve_model_path,
-    resolve_output_path, save_key_store, verify_api_key, KeyStoreFile, StoredApiKey,
+    generate_api_key, is_allowed_host, is_allowed_origin, is_safe_single_filename, load_key_store,
+    resolve_model_path, resolve_output_path, save_key_store, verify_api_key, KeyStoreFile,
+    StoredApiKey,
 };
 use crate::colab_sync::{load_metrics_jsonl, ColabSyncSummary};
+use crate::compute::{ColabHandoffBackend, ComputeBackend};
+use crate::copilot::providers::{validate_endpoint_url_for_provider, LlmProvider};
+use crate::copilot::tools::{detect_hardware, ToolContext};
+use crate::copilot::{
+    CopilotChatRequest, CopilotConfirmRequest, CopilotError, CopilotSecretSetRequest, CopilotState,
+};
 use crate::engine::{
     run_split_compare_sequential, GenerateRequest, InferenceBackend, SplitCompareResult,
 };
 use crate::merger::{merge_safetensors_streaming, MergeConfig, MergeMethod, OutDtype};
 use crate::models::{render_ollama_modelfile, scan_models_dir};
+use crate::pairing::{PairingClaimRequest, PairingError, PairingManager};
+use crate::runs::RunStore;
+use crate::secrets::{validate_provider_name, OsSecretStore, SecretError, SecretStore, SecretValue};
+use crate::update_check::{check_for_update, GITHUB_LATEST_RELEASE_URL};
 
 #[derive(RustEmbed)]
 #[folder = "web/"]
@@ -36,10 +48,18 @@ pub struct AppState {
     pub models_dir: PathBuf,
     pub metrics_path: PathBuf,
     pub keys_path: PathBuf,
+    pub work_dir: PathBuf,
     pub allow_lan: bool,
     pub require_auth: bool,
     pub key_store: Arc<Mutex<KeyStoreFile>>,
     pub backend: Arc<dyn InferenceBackend>,
+    /// URL de la API de GitHub Releases que consulta `GET /api/update-check`.
+    pub update_check_url: String,
+    pub copilot: Arc<CopilotState>,
+    pub secrets: Arc<dyn SecretStore>,
+    pub runs: Arc<RunStore>,
+    pub pairing: Arc<PairingManager>,
+    pub compute: Arc<dyn ComputeBackend>,
 }
 
 impl AppState {
@@ -58,22 +78,67 @@ impl AppState {
                 "--allow-lan requiere al menos una API Key configurada (ejecuta `millm keygen`).",
             ));
         }
+        let work_dir = models_dir
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let runs_dir = work_dir.join("runs");
         Ok(Self {
             models_dir,
             metrics_path,
             keys_path,
+            work_dir,
             allow_lan,
             require_auth,
             key_store: Arc::new(Mutex::new(store)),
             backend,
+            update_check_url: GITHUB_LATEST_RELEASE_URL.to_string(),
+            copilot: Arc::new(CopilotState::new()),
+            secrets: Arc::new(OsSecretStore::new()),
+            runs: Arc::new(RunStore::new(runs_dir)),
+            pairing: Arc::new(PairingManager::new()),
+            compute: Arc::new(ColabHandoffBackend::new()),
         })
+    }
+
+    /// Sobrescribe la URL del chequeo de actualizaciones (tests con servidor mock).
+    pub fn with_update_check_url(mut self, url: impl Into<String>) -> Self {
+        self.update_check_url = url.into();
+        self
+    }
+
+    /// Sobrescribe el almacen de secretos (tests con `InMemorySecretStore`).
+    pub fn with_secret_store(mut self, secrets: Arc<dyn SecretStore>) -> Self {
+        self.secrets = secrets;
+        self
+    }
+
+    /// Sobrescribe el estado del copiloto (tests con proveedor mock o limites custom).
+    pub fn with_copilot_state(mut self, copilot: Arc<CopilotState>) -> Self {
+        self.copilot = copilot;
+        self
+    }
+
+    /// Inyecta un proveedor LLM falso para tests offline del copiloto.
+    pub fn with_copilot_provider(mut self, provider: Arc<dyn LlmProvider>) -> Self {
+        self.copilot = Arc::new(CopilotState::new().with_override_provider(provider));
+        self
+    }
+
+    /// Sobrescribe el directorio `work_dir` permitido para datasets y corridas.
+    pub fn with_work_dir(mut self, work_dir: PathBuf) -> Self {
+        let runs_dir = work_dir.join("runs");
+        self.work_dir = work_dir;
+        self.runs = Arc::new(RunStore::new(runs_dir));
+        self
     }
 
     pub fn is_auth_enforced(&self) -> bool {
         if self.allow_lan || self.require_auth {
             return true;
         }
-        let guard = self.key_store.lock().expect("key_store lock");
+        let guard = self.key_store.lock().unwrap_or_else(|e| e.into_inner());
         !guard.keys.is_empty()
     }
 }
@@ -134,11 +199,11 @@ pub async fn host_and_origin_guard(
             hdrs.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, val);
             hdrs.insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,
-                HeaderValue::from_static("authorization, content-type"),
+                HeaderValue::from_static("authorization, content-type, x-pairing-token"),
             );
             hdrs.insert(
                 header::ACCESS_CONTROL_ALLOW_METHODS,
-                HeaderValue::from_static("GET, POST, OPTIONS"),
+                HeaderValue::from_static("GET, POST, DELETE, OPTIONS"),
             );
             hdrs.insert(header::VARY, HeaderValue::from_static("Origin"));
         }
@@ -146,11 +211,67 @@ pub async fn host_and_origin_guard(
     resp
 }
 
+fn is_loopback_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() {
+                return true;
+            }
+            let o = v6.octets();
+            o[..12] == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff] && o[12] == 127
+        }
+    }
+}
+
+fn is_loopback_peer(req: &Request<Body>) -> bool {
+    match req.extensions().get::<ConnectInfo<SocketAddr>>() {
+        Some(ConnectInfo(addr)) => is_loopback_ip(addr.ip()),
+        // En tests unitarios con tower::ServiceExt::oneshot sin socket TCP real.
+        None => true,
+    }
+}
+
+/// Bloquea rutas sensibles (Copiloto BYOK, API keys y Pairing) fuera de loopback incluso con `--allow-lan`.
+pub async fn loopback_only_guard(req: Request<Body>, next: Next) -> Response {
+    if !is_loopback_peer(&req) {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "loopback_only",
+            "Copiloto, API keys y Pairing solo estan habilitados desde loopback real.",
+        );
+    }
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok());
+    let origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok());
+    if !is_allowed_host(host, false) || !is_allowed_origin(origin, false) {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "loopback_only",
+            "Copiloto, API keys y Pairing solo estan habilitados en loopback (127.0.0.1 / localhost).",
+        );
+    }
+    next.run(req).await
+}
+
 fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
     let raw = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
     raw.strip_prefix("Bearer ")
         .or_else(|| raw.strip_prefix("bearer "))
         .map(str::trim)
+}
+
+fn extract_pairing_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get("x-pairing-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 pub async fn bearer_auth_guard(
@@ -161,6 +282,18 @@ pub async fn bearer_auth_guard(
     if !state.is_auth_enforced() {
         return next.run(req).await;
     }
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok());
+    let is_real_loopback = is_loopback_peer(&req) && is_allowed_host(host, false);
+    if is_real_loopback {
+        if let Some(pair_tok) = extract_pairing_token(req.headers()) {
+            if state.pairing.verify_session(pair_tok) {
+                return next.run(req).await;
+            }
+        }
+    }
     let Some(token) = extract_bearer_token(req.headers()) else {
         return json_error(
             StatusCode::UNAUTHORIZED,
@@ -168,8 +301,11 @@ pub async fn bearer_auth_guard(
             "Falta Authorization: Bearer millm_sk_...",
         );
     };
+    if is_real_loopback && state.pairing.verify_session(token) {
+        return next.run(req).await;
+    }
     let ok = {
-        let store = state.key_store.lock().expect("key_store lock");
+        let store = state.key_store.lock().unwrap_or_else(|e| e.into_inner());
         verify_api_key(&store, token)
     };
     if !ok {
@@ -185,19 +321,18 @@ pub async fn bearer_auth_guard(
 pub fn build_router(state: AppState) -> Router {
     let open_api = Router::new()
         .route("/health", get(health_handler))
-        .route("/api/models", get(api_models_handler))
-        .route("/api/colab-metrics", get(api_colab_metrics_handler))
-        .route("/api/modelfile", post(api_modelfile_handler))
-        .route(
-            "/api/keys",
-            get(api_list_keys_handler).post(api_create_key_handler),
-        )
-        .route("/api/merge", post(api_merge_handler))
-        .route("/api/compare", post(api_compare_handler))
         .route("/", get(ui_index_handler))
+        .route("/favicon.ico", get(ui_favicon_handler))
         .route("/assets/*path", get(ui_asset_handler));
 
-    let v1_protected = Router::new()
+    let protected_api = Router::new()
+        .route("/api/hardware", get(api_hardware_handler))
+        .route("/api/models", get(api_models_handler))
+        .route("/api/colab-metrics", get(api_colab_metrics_handler))
+        .route("/api/update-check", get(api_update_check_handler))
+        .route("/api/modelfile", post(api_modelfile_handler))
+        .route("/api/merge", post(api_merge_handler))
+        .route("/api/compare", post(api_compare_handler))
         .route("/v1/models", get(v1_models_handler))
         .route("/v1/chat/completions", post(v1_chat_completions_handler))
         .route_layer(middleware::from_fn_with_state(
@@ -205,9 +340,36 @@ pub fn build_router(state: AppState) -> Router {
             bearer_auth_guard,
         ));
 
+    let loopback_admin_api = Router::new()
+        .route(
+            "/api/keys",
+            get(api_list_keys_handler).post(api_create_key_handler),
+        )
+        .route("/api/copilot/status", get(api_copilot_status_handler))
+        .route("/api/copilot/chat", post(api_copilot_chat_handler))
+        .route("/api/copilot/confirm", post(api_copilot_confirm_handler))
+        .route("/api/copilot/cancel", post(api_copilot_cancel_handler))
+        .route("/api/copilot/secrets", post(api_copilot_set_secret_handler))
+        .route(
+            "/api/copilot/secrets/:provider",
+            delete(api_copilot_delete_secret_handler),
+        )
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            bearer_auth_guard,
+        ))
+        .route_layer(middleware::from_fn(loopback_only_guard));
+
+    let pairing_api = Router::new()
+        .route("/api/pairing/start", post(api_pairing_start_handler))
+        .route("/api/pairing/claim", post(api_pairing_claim_handler))
+        .route_layer(middleware::from_fn(loopback_only_guard));
+
     Router::new()
         .merge(open_api)
-        .merge(v1_protected)
+        .merge(protected_api)
+        .merge(loopback_admin_api)
+        .merge(pairing_api)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             host_and_origin_guard,
@@ -224,6 +386,17 @@ async fn health_handler(State(state): State<AppState>) -> Json<serde_json::Value
     }))
 }
 
+async fn api_update_check_handler(State(state): State<AppState>) -> Response {
+    match check_for_update(env!("CARGO_PKG_VERSION"), &state.update_check_url).await {
+        Ok(result) => Json(result).into_response(),
+        Err(e) => json_error(
+            StatusCode::BAD_GATEWAY,
+            "update_check_failed",
+            &e.to_string(),
+        ),
+    }
+}
+
 async fn ui_index_handler() -> Response {
     match EmbeddedAssets::get("index.html") {
         Some(file) => (
@@ -236,9 +409,23 @@ async fn ui_index_handler() -> Response {
     }
 }
 
+async fn ui_favicon_handler() -> Response {
+    match EmbeddedAssets::get("assets/favicon.ico") {
+        Some(file) => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "image/x-icon")],
+            file.data,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn ui_asset_handler(axum::extract::Path(path): axum::extract::Path<String>) -> Response {
     let clean = path.trim_start_matches('/');
-    match EmbeddedAssets::get(clean) {
+    let prefixed = format!("assets/{clean}");
+    let asset = EmbeddedAssets::get(&prefixed).or_else(|| EmbeddedAssets::get(clean));
+    match asset {
         Some(file) => {
             let mime = mime_guess::from_path(clean).first_or_octet_stream();
             (
@@ -250,6 +437,11 @@ async fn ui_asset_handler(axum::extract::Path(path): axum::extract::Path<String>
         }
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+async fn api_hardware_handler() -> Json<serde_json::Value> {
+    let hw = detect_hardware();
+    Json(serde_json::to_value(hw).unwrap_or_else(|_| json!({})))
 }
 
 async fn api_models_handler(State(state): State<AppState>) -> Response {
@@ -348,13 +540,20 @@ fn default_repeat_penalty() -> f32 {
 fn last_user_prompt(messages: &[ChatMessageIn]) -> String {
     let mut parts = Vec::new();
     for m in messages {
-        if !m.content.trim().is_empty() {
-            parts.push(format!("<|{}|>\n{}", m.role.trim(), m.content.trim()));
+        let content = m.content.trim();
+        if content.is_empty() {
+            continue;
+        }
+        let role = m.role.trim().to_ascii_lowercase();
+        if role == "assistant" {
+            parts.push(format!("<|assistant|>\n{content}\n<|end|>"));
+        } else {
+            parts.push(format!("<|{role}|>\n{content}"));
         }
     }
     if parts.is_empty() {
         "Hola".to_string()
-    } else if messages.len() == 1 {
+    } else if messages.len() == 1 && messages[0].role.trim().eq_ignore_ascii_case("user") {
         messages[0].content.trim().to_string()
     } else {
         parts.join("\n")
@@ -375,7 +574,7 @@ fn resolve_target_model_or_fallback(
                     }
                 }
             }
-            if requested.contains("..") || requested.contains('/') || requested.contains('\\') {
+            if !is_safe_single_filename(requested) {
                 return Err(json_error(
                     StatusCode::BAD_REQUEST,
                     "invalid_model_path",
@@ -531,10 +730,11 @@ impl From<&StoredApiKey> for PublicKeyView {
 }
 
 async fn api_list_keys_handler(State(state): State<AppState>) -> Json<serde_json::Value> {
-    let guard = state.key_store.lock().expect("key_store lock");
+    let guard = state.key_store.lock().unwrap_or_else(|e| e.into_inner());
     let views: Vec<PublicKeyView> = guard.keys.iter().map(PublicKeyView::from).collect();
+    let auth_enforced = state.allow_lan || state.require_auth || !guard.keys.is_empty();
     Json(json!({
-        "auth_enforced": state.is_auth_enforced(),
+        "auth_enforced": auth_enforced,
         "keys": views
     }))
 }
@@ -544,9 +744,10 @@ async fn api_create_key_handler(
     Json(req): Json<CreateKeyReq>,
 ) -> Response {
     let gen = generate_api_key(&req.label);
-    let mut guard = state.key_store.lock().expect("key_store lock");
+    let mut guard = state.key_store.lock().unwrap_or_else(|e| e.into_inner());
     guard.keys.push(gen.record.clone());
     if let Err(e) = save_key_store(&state.keys_path, &guard) {
+        guard.keys.pop();
         return json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "save_key_error",
@@ -764,10 +965,182 @@ async fn api_compare_handler(
     }
 }
 
+fn copilot_error_response(err: CopilotError) -> Response {
+    let (status, code) = match &err {
+        CopilotError::MissingSecret(_) => (StatusCode::BAD_REQUEST, "missing_provider_secret"),
+        CopilotError::EmptyMessage => (StatusCode::BAD_REQUEST, "empty_message"),
+        CopilotError::Secret(SecretError::InvalidProvider(_) | SecretError::EmptySecret) => {
+            (StatusCode::BAD_REQUEST, "invalid_secret_request")
+        }
+        CopilotError::Secret(SecretError::Backend(_)) => {
+            (StatusCode::INTERNAL_SERVER_ERROR, "secret_store_error")
+        }
+        CopilotError::Confirm(crate::copilot::confirm::ConfirmError::NotFound) => {
+            (StatusCode::NOT_FOUND, "confirmation_not_found")
+        }
+        CopilotError::Confirm(crate::copilot::confirm::ConfirmError::Expired) => {
+            (StatusCode::GONE, "confirmation_expired")
+        }
+        CopilotError::Budget(_) => (StatusCode::TOO_MANY_REQUESTS, "budget_exceeded"),
+        CopilotError::Cancelled => (StatusCode::CONFLICT, "copilot_cancelled"),
+        CopilotError::Provider(_) => (StatusCode::BAD_GATEWAY, "provider_error"),
+        CopilotError::ToolFailed(_) => (StatusCode::BAD_REQUEST, "tool_failed"),
+    };
+    json_error(status, code, &err.to_string())
+}
+
+async fn api_copilot_status_handler(State(state): State<AppState>) -> Response {
+    match state.copilot.status(state.secrets.as_ref()) {
+        Ok(view) => Json(view).into_response(),
+        Err(err) => copilot_error_response(err),
+    }
+}
+
+async fn api_copilot_chat_handler(
+    State(state): State<AppState>,
+    Json(req): Json<CopilotChatRequest>,
+) -> Response {
+    let ctx = ToolContext {
+        models_dir: &state.models_dir,
+        metrics_path: &state.metrics_path,
+        work_dir: &state.work_dir,
+        runs: &state.runs,
+        compute: &state.compute,
+    };
+    match state
+        .copilot
+        .run_chat_turn(req, state.secrets.as_ref(), &ctx)
+        .await
+    {
+        Ok(turn) => Json(turn).into_response(),
+        Err(err) => copilot_error_response(err),
+    }
+}
+
+async fn api_copilot_confirm_handler(
+    State(state): State<AppState>,
+    Json(req): Json<CopilotConfirmRequest>,
+) -> Response {
+    let ctx = ToolContext {
+        models_dir: &state.models_dir,
+        metrics_path: &state.metrics_path,
+        work_dir: &state.work_dir,
+        runs: &state.runs,
+        compute: &state.compute,
+    };
+    match state.copilot.confirm_action(req, &ctx) {
+        Ok(res) => Json(res).into_response(),
+        Err(err) => copilot_error_response(err),
+    }
+}
+
+async fn api_copilot_cancel_handler(State(state): State<AppState>) -> Json<serde_json::Value> {
+    state.copilot.cancel();
+    Json(json!({ "cancelled": true }))
+}
+
+async fn api_copilot_set_secret_handler(
+    State(state): State<AppState>,
+    Json(req): Json<CopilotSecretSetRequest>,
+) -> Response {
+    let norm = match validate_provider_name(&req.provider) {
+        Ok(p) => p,
+        Err(err) => return copilot_error_response(CopilotError::Secret(err)),
+    };
+    let validated_base_url = match req
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(url) => match validate_endpoint_url_for_provider(&norm, url) {
+            Ok(v) => Some(v),
+            Err(err) => return copilot_error_response(CopilotError::Provider(err)),
+        },
+        None => None,
+    };
+    let secret = match SecretValue::new(req.api_key) {
+        Ok(s) => s,
+        Err(err) => return copilot_error_response(CopilotError::Secret(err)),
+    };
+    if let Err(err) = state.secrets.set_secret(&norm, &secret) {
+        return copilot_error_response(CopilotError::Secret(err));
+    }
+    drop(secret);
+    if req.set_active || req.model.is_some() || validated_base_url.is_some() {
+        if let Err(err) =
+            state
+                .copilot
+                .update_provider_config(&norm, req.model, validated_base_url)
+        {
+            return copilot_error_response(err);
+        }
+    }
+    let configured_providers = state.secrets.list_configured().unwrap_or_default();
+    Json(json!({
+        "configured": true,
+        "provider": norm,
+        "configured_providers": configured_providers
+    }))
+    .into_response()
+}
+
+async fn api_copilot_delete_secret_handler(
+    State(state): State<AppState>,
+    axum::extract::Path(provider): axum::extract::Path<String>,
+) -> Response {
+    let norm = match validate_provider_name(&provider) {
+        Ok(p) => p,
+        Err(err) => return copilot_error_response(CopilotError::Secret(err)),
+    };
+    if let Err(err) = state.secrets.delete_secret(&norm) {
+        return copilot_error_response(CopilotError::Secret(err));
+    }
+    let configured_providers = state.secrets.list_configured().unwrap_or_default();
+    Json(json!({
+        "configured": false,
+        "provider": norm,
+        "configured_providers": configured_providers
+    }))
+    .into_response()
+}
+
+async fn api_pairing_start_handler(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let started = state.pairing.start_pairing();
+    Json(serde_json::to_value(started).unwrap_or_else(|_| json!({})))
+}
+
+async fn api_pairing_claim_handler(
+    State(state): State<AppState>,
+    Json(req): Json<PairingClaimRequest>,
+) -> Response {
+    match state
+        .pairing
+        .claim_pairing(&req.code, req.client_label.as_deref())
+    {
+        Ok(session) => Json(session).into_response(),
+        Err(err) => {
+            let (status, code) = match err {
+                PairingError::InvalidFormat => (StatusCode::BAD_REQUEST, "invalid_pairing_code"),
+                PairingError::NotFound => (StatusCode::NOT_FOUND, "pairing_code_not_found"),
+                PairingError::Expired => (StatusCode::GONE, "pairing_code_expired"),
+                PairingError::TooManyAttempts => {
+                    (StatusCode::TOO_MANY_REQUESTS, "pairing_too_many_attempts")
+                }
+            };
+            json_error(status, code, &err.to_string())
+        }
+    }
+}
+
 pub async fn serve_http(addr: &str, state: AppState) -> Result<(), std::io::Error> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("MiLLM-Studio v2.0 Rust escuchando en http://{addr}");
-    axum::serve(listener, build_router(state)).await
+    axum::serve(
+        listener,
+        build_router(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
 }
 
 // Re-export ColabSyncSummary for external callers

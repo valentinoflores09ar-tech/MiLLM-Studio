@@ -158,12 +158,16 @@ def load_golden_prompts(path: Optional[str] = None) -> List[Dict[str, Any]]:
     if not isinstance(data, list) or not data:
         raise ValueError(f"'{target}' debe ser una lista JSON no vacía.")
     valid_types = ("keywords", "python_tests", "regex_answer")
+    seen_ids = set()
     for idx, item in enumerate(data):
         if not isinstance(item, dict):
             raise ValueError(f"Entrada #{idx} inválida en '{target}': debe ser objeto.")
         for key in ("id", "category", "prompt", "check_type", "criteria"):
             if key not in item:
                 raise ValueError(f"Falta clave '{key}' en prompt golden #{idx} ('{target}').")
+        if item["id"] in seen_ids:
+            raise ValueError(f"id duplicado en '{target}': {item['id']!r}.")
+        seen_ids.add(item["id"])
         if item["check_type"] not in valid_types:
             raise ValueError(
                 f"check_type no soportado en '{item['id']}': {item['check_type']!r}."
@@ -610,7 +614,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     parser.add_argument("--out_md", "--out-md", dest="out_md", default=None, help="Archivo Markdown de salida.")
     parser.add_argument("--out_json", "--out-json", dest="out_json", default=None, help="Reporte JSON completo.")
-    parser.add_argument("--golden", action="store_true", help="Evalúa los 20 prompts fijos con rúbrica y pass@1.")
+    parser.add_argument(
+        "--golden",
+        action="store_true",
+        help="Evalúa los prompts fijos versionados en eval/golden_prompts.json con rúbrica y pass@1.",
+    )
     parser.add_argument("--rubric_file", default=None, help="JSON alternativo de prompts con rúbrica.")
     parser.add_argument("--val_bin", default=None, help="Split held-out val_tokens.bin para medir val_bpb/val_ppl.")
     parser.add_argument("--val_meta", default=None, help="Archivo val_meta.json opcional asociado a --val_bin.")

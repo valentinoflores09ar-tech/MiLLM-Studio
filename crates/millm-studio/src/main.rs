@@ -2,12 +2,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
-use millm_studio_core::auth::{
-    generate_api_key, load_key_store, resolve_model_path, resolve_output_path, save_key_store,
-};
-use millm_studio_core::engine::{EchoTestBackend, InferenceBackend, LocalLlamaCliBackend};
+use millm_studio_core::auth::{generate_api_key, load_key_store, save_key_store};
+use millm_studio_core::engine::{AutoBackend, EchoTestBackend, InferenceBackend};
 use millm_studio_core::merger::{merge_safetensors_streaming, MergeConfig, MergeMethod, OutDtype};
 use millm_studio_core::models::{scan_models_dir, sha256_file_hex};
+use millm_studio_core::native_engine::{format_chat_prompt, NativeModel};
+use millm_studio_core::sampler::SamplingParams;
 use millm_studio_core::server::{serve_http, AppState};
 
 #[derive(Parser, Debug)]
@@ -80,6 +80,28 @@ enum Commands {
         #[arg(long)]
         expected: Option<String>,
     },
+    /// Genera texto con el motor nativo Rust (GGUF MiLLM-ES, sin llama.cpp ni Python)
+    Generate {
+        #[arg(long)]
+        model: PathBuf,
+        #[arg(long)]
+        prompt: String,
+        #[arg(long, default_value_t = 64)]
+        max_tokens: usize,
+        #[arg(long, default_value_t = 0.0)]
+        temperature: f32,
+        #[arg(long, default_value_t = 0.9)]
+        top_p: f32,
+        #[arg(long, default_value_t = 1.15)]
+        repeat_penalty: f32,
+        #[arg(long)]
+        seed: Option<u64>,
+        #[arg(long)]
+        xray: bool,
+        /// Envia el prompt tal cual (sin plantilla de chat <|user|>/<|assistant|>)
+        #[arg(long)]
+        raw_prompt: bool,
+    },
 }
 
 #[tokio::main]
@@ -106,7 +128,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let backend: Arc<dyn InferenceBackend> = if preview_only {
                 Arc::new(EchoTestBackend)
             } else {
-                Arc::new(LocalLlamaCliBackend::default())
+                Arc::new(AutoBackend::new(false))
             };
             let state = AppState::new(
                 models_dir,
@@ -200,9 +222,64 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("Verificacion SHA-256 OK.");
             }
         }
+        Commands::Generate {
+            model,
+            prompt,
+            max_tokens,
+            temperature,
+            top_p,
+            repeat_penalty,
+            seed,
+            xray,
+            raw_prompt,
+        } => {
+            let native = NativeModel::load(&model)?;
+            let formatted = if raw_prompt {
+                prompt
+            } else {
+                format_chat_prompt(&prompt)
+            };
+            let params = SamplingParams {
+                max_tokens,
+                temperature,
+                top_p,
+                repeat_penalty,
+                seed,
+                trace_top_k: 5,
+            };
+            let out = native.generate(&formatted, &params, xray)?;
+            println!("{}", out.text);
+            let cfg = native.config();
+            eprintln!(
+                "[rust-native-gguf] arch={} name={} vocab={} ctx={} layers={} prompt_tokens={} completion_tokens={} elapsed_ms={} tok_per_sec={:.2}",
+                cfg.architecture,
+                cfg.name,
+                cfg.vocab_size,
+                cfg.context_length,
+                cfg.block_count,
+                out.prompt_tokens,
+                out.generated_ids.len(),
+                out.elapsed_ms,
+                out.tok_per_sec
+            );
+            if xray {
+                for tr in &out.xray {
+                    let top: Vec<String> = tr
+                        .top_k
+                        .iter()
+                        .map(|c| format!("{:?}:{:.3}", c.token, c.prob))
+                        .collect();
+                    eprintln!(
+                        "xray token={:?} prob={:.4} entropy={:.3} top=[{}]",
+                        tr.token,
+                        tr.prob,
+                        tr.entropy,
+                        top.join(", ")
+                    );
+                }
+            }
+        }
     }
 
-    let _ = resolve_model_path;
-    let _ = resolve_output_path;
     Ok(())
 }

@@ -420,6 +420,182 @@ class TestGGUFExporter(unittest.TestCase):
             self.assertFalse(os.path.exists(fail_gguf))
             self.assertFalse(os.path.exists(fail_gguf + ".tmp"))
 
+    def test_export_gguf_q4_0_file_type_blocks_and_dequant(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tok_path = os.path.join(tmp, "tokenizer.json")
+            _make_test_tokenizer_json(tok_path, vocab_size=32)
+            cfg = {
+                "vocab_size": 32,
+                "hidden_size": 32,
+                "num_hidden_layers": 1,
+                "num_attention_heads": 4,
+                "num_key_value_heads": 2,
+                "intermediate_size": 64,
+                "max_position_embeddings": 16,
+                "use_qk_norm": True,
+                "rope_scaling_factor": 1.0,
+            }
+            weights = _make_gguf_test_weights(cfg, seed=7)
+            pt_path = os.path.join(tmp, "model.pt")
+            _make_pt_zip(pt_path, cfg, weights)
+            gguf_path = os.path.join(tmp, "model_q4_0.gguf")
+            export_gguf.export_gguf(pt_path, tok_path, gguf_path, quant="q4_0")
+            info = export_gguf.inspect_gguf_header(gguf_path)
+
+            self.assertEqual(info["kv"]["general.file_type"], 2)
+            tmap = {t["name"]: t for t in info["tensors"]}
+            q_tensor = tmap["blk.0.attn_q.weight"]
+            self.assertEqual(q_tensor["ggml_type"], export_gguf.GGML_TYPE_Q4_0)
+            self.assertEqual(q_tensor["type_name"], "Q4_0")
+            self.assertEqual(tmap["token_embd.weight"]["type_name"], "Q4_0")
+            self.assertEqual(tmap["blk.0.ffn_down.weight"]["type_name"], "Q4_0")
+            self.assertEqual(tmap["blk.0.attn_norm.weight"]["type_name"], "F32")
+            self.assertEqual(tmap["blk.0.attn_q_norm.weight"]["type_name"], "F32")
+            for name, tensor in tmap.items():
+                if tensor["n_dims"] == 2:
+                    self.assertEqual(tensor["type_name"], "Q4_0", name)
+
+            self.assertEqual(q_tensor["dims"], (32, 32))
+            expected_nbytes = (32 * 32 // 32) * 18
+            self.assertEqual(expected_nbytes, 576)
+            k_tensor = tmap["blk.0.attn_k.weight"]
+            k_nbytes = (16 * 32 // 32) * 18
+            with open(gguf_path, "rb") as fh:
+                fh.seek(info["data_offset"] + q_tensor["offset"])
+                blob = fh.read(expected_nbytes)
+                fh.seek(info["data_offset"] + k_tensor["offset"])
+                k_blob = fh.read(k_nbytes)
+            self.assertEqual(len(blob), expected_nbytes)
+            self.assertEqual(len(k_blob), k_nbytes)
+
+            blocks = np.frombuffer(blob, dtype=np.uint8).reshape(-1, 18)
+            self.assertEqual(blocks.shape, (32, 18))
+            decoded_blocks = []
+            for block in blocks:
+                d = float(np.frombuffer(block[:2].tobytes(), dtype="<f2")[0])
+                qs = np.frombuffer(block[2:].tobytes(), dtype=np.uint8)
+                low = (qs & 0x0F).astype(np.int32) - 8
+                high = ((qs >> 4) & 0x0F).astype(np.int32) - 8
+                decoded_blocks.append(np.concatenate([low, high]).astype(np.float32) * d)
+            decoded = np.stack(decoded_blocks).reshape(32, 32)
+            original = weights["layers.0.attn.q_proj.weight"].astype(np.float32)
+            diff = np.abs(decoded - original)
+            self.assertLess(float(diff.max()), 0.05)
+            self.assertLess(float(diff.mean()), 0.01)
+            self.assertGreater(float(diff.max()), 1e-5)
+
+            row0 = original[0]
+            expected_d = float(np.float16(np.float32(np.max(np.abs(row0))) / np.float32(7.0)))
+            got_d = float(np.frombuffer(blocks[0, :2].tobytes(), dtype="<f2")[0])
+            self.assertAlmostEqual(got_d, expected_d, places=5)
+
+            with self.assertRaises(ValueError):
+                export_gguf.export_gguf(
+                    pt_path, tok_path, os.path.join(tmp, "bad_q4_1.gguf"), quant="q4_1"
+                )
+            self.assertFalse(os.path.exists(os.path.join(tmp, "bad_q4_1.gguf")))
+
+    def test_export_gguf_q4_0_fallback_f16_for_last_dim_not_multiple_of_32(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tok_path = os.path.join(tmp, "tokenizer.json")
+            _make_test_tokenizer_json(tok_path, vocab_size=48)
+            cfg = {
+                "vocab_size": 48,
+                "hidden_size": 48,
+                "num_hidden_layers": 1,
+                "num_attention_heads": 4,
+                "num_key_value_heads": 2,
+                "intermediate_size": 64,
+                "max_position_embeddings": 16,
+                "use_qk_norm": True,
+                "rope_scaling_factor": 1.0,
+            }
+            weights = _make_gguf_test_weights(cfg, seed=13)
+            pt_path = os.path.join(tmp, "model_48.pt")
+            _make_pt_zip(pt_path, cfg, weights)
+            gguf_path = os.path.join(tmp, "model_48_q4_0.gguf")
+            export_gguf.export_gguf(pt_path, tok_path, gguf_path, quant="q4_0")
+            info = export_gguf.inspect_gguf_header(gguf_path)
+
+            self.assertEqual(info["kv"]["general.file_type"], 2)
+            tmap = {t["name"]: t for t in info["tensors"]}
+            self.assertEqual(tmap["token_embd.weight"]["type_name"], "F16")
+            self.assertEqual(tmap["blk.0.attn_q.weight"]["type_name"], "F16")
+            self.assertEqual(tmap["blk.0.attn_k.weight"]["type_name"], "F16")
+            self.assertEqual(tmap["blk.0.ffn_gate.weight"]["type_name"], "F16")
+            self.assertEqual(tmap["blk.0.ffn_down.weight"]["type_name"], "Q4_0")
+            self.assertEqual(tmap["blk.0.ffn_down.weight"]["ggml_type"], 2)
+            self.assertEqual(tmap["blk.0.attn_q_norm.weight"]["type_name"], "F32")
+
+            q_tensor = tmap["blk.0.attn_q.weight"]
+            self.assertEqual(q_tensor["dims"], (48, 48))
+            q_nbytes = 48 * 48 * 2
+            with open(gguf_path, "rb") as fh:
+                fh.seek(info["data_offset"] + q_tensor["offset"])
+                raw = fh.read(q_nbytes)
+            self.assertEqual(len(raw), q_nbytes)
+            f16_values = np.frombuffer(raw, dtype="<f2").reshape(48, 48)
+            expected = weights["layers.0.attn.q_proj.weight"].astype(np.float16)
+            np.testing.assert_array_equal(f16_values, expected)
+
+            down = tmap["blk.0.ffn_down.weight"]
+            down_nbytes = (48 * 64 // 32) * 18
+            self.assertEqual(down_nbytes, 1728)
+            self.assertGreaterEqual(os.path.getsize(gguf_path), info["data_offset"] + down["offset"] + down_nbytes)
+
+    def test_q4_0_encoder_block_layout_and_validation(self):
+        self.assertEqual(export_gguf.GGML_TYPE_Q4_0, 2)
+        self.assertEqual(export_gguf.GGML_TYPE_NAMES[2], "Q4_0")
+        self.assertIn("q4_0", export_gguf.SUPPORTED_QUANTS)
+        self.assertEqual(export_gguf._FILE_TYPE_BY_QUANT["q4_0"], 2)
+        self.assertEqual(export_gguf._ggml_tensor_nbytes(32, export_gguf.GGML_TYPE_Q4_0), 18)
+        self.assertEqual(export_gguf._ggml_tensor_nbytes(64, export_gguf.GGML_TYPE_Q4_0), 36)
+        with self.assertRaises(ValueError):
+            export_gguf._ggml_tensor_nbytes(33, export_gguf.GGML_TYPE_Q4_0)
+        self.assertEqual(
+            export_gguf._resolve_ggml_type(np.zeros((32, 32), np.float32), "q4_0"),
+            export_gguf.GGML_TYPE_Q4_0,
+        )
+        self.assertEqual(
+            export_gguf._resolve_ggml_type(np.zeros((4, 33), np.float32), "q4_0"),
+            export_gguf.GGML_TYPE_F16,
+        )
+        self.assertEqual(
+            export_gguf._resolve_ggml_type(np.zeros((32,), np.float32), "q4_0"),
+            export_gguf.GGML_TYPE_F32,
+        )
+        with self.assertRaises(ValueError):
+            export_gguf._resolve_ggml_type(np.zeros((32, 32), np.float32), "q4_1")
+
+        half_low = [7, -7, 0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 0]
+        half_high = [7, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 0, 7, -7]
+        arr = np.array([half_low + half_high], dtype=np.float32)
+        blob = export_gguf._encode_tensor_bytes(arr, export_gguf.GGML_TYPE_Q4_0, np)
+        self.assertEqual(len(blob), 18)
+        self.assertEqual(blob[:2], struct.pack("<e", 1.0))
+        qs = blob[2:]
+        expected_qs = bytes(
+            (half_low[j] + 8) | ((half_high[j] + 8) << 4) for j in range(16)
+        )
+        self.assertEqual(qs, expected_qs)
+        # Nibble bajo = elementos 0..15; nibble alto = elementos 16..31.
+        self.assertEqual(qs[0], 0xFF)
+        self.assertEqual(qs[1], 0x91)
+        self.assertEqual(qs[2], 0x78)
+        low = [(byte & 0x0F) - 8 for byte in qs]
+        high = [((byte >> 4) & 0x0F) - 8 for byte in qs]
+        self.assertEqual(low, half_low)
+        self.assertEqual(high, half_high)
+
+        zero_blob = export_gguf._encode_tensor_bytes(
+            np.zeros((2, 32), np.float32), export_gguf.GGML_TYPE_Q4_0, np
+        )
+        self.assertEqual(len(zero_blob), 36)
+        one_zero_block = struct.pack("<e", 0.0) + b"\x88" * 16
+        self.assertEqual(zero_blob, one_zero_block + one_zero_block)
+        with self.assertRaises(ValueError):
+            export_gguf._encode_tensor_bytes(arr, 99, np)
+
 
 class TestRopeScalingAndNumPyEngine(unittest.TestCase):
     def test_rope_scaling_factor_math_and_validation(self):

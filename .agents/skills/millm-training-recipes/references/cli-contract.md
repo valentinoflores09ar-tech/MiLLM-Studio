@@ -21,13 +21,15 @@ modulo correspondiente en `millm_studio/` y `references/fusion-y-eval.md`.
 | `check` | (sin flags) |
 | `colab-status` | `--session` |
 | `colab-stop` | `--session` |
-| `data` | `--work_dir` `--wiki_mb` `--vocab_size` `--custom_jsonl` `--profile` `--val_mb` |
+| `data` | `--work_dir` `--wiki_mb` `--vocab_size` `--custom_jsonl` `--profile` `--val_mb` `--es_mb` `--code_mb` `--sft_per_source` `--oasst_max` `--casual_max` `--code_sft_max` `--no_dedup` |
+| `data-factory` | `--work_dir` `--out_dir` `--input` `--seed` `--minhash_bands` `--minhash_rows` `--ngram` `--max_anchor_share` `--max_loop_ratio` `--max_word_share` `--with_synthetic` `--with_followups` |
+| `feedback-datasets` | `--work_dir` `--out_dir` `--arena` `--sft` `--dpo` `--messages` `--corrections` `--seed` `--minhash_bands` `--minhash_rows` |
 | `tokenizer` | `--inputs` `--output` `--vocab_size` `--min_frequency` |
-| `pretrain` | `--work_dir` `--optimizer` `--use_qk_norm` `--z_loss` `--vocab_size` `--hidden_size` `--num_layers` `--num_heads` `--num_kv_heads` `--intermediate_size` `--rope_theta` `--grad_checkpoint` `--target_steps` `--total_steps` `--batch_size` `--grad_accum` `--seq_len` `--lr` `--muon_lr` `--min_lr` `--warmup_steps` `--save_every` `--log_every` `--eval_every` `--eval_blocks` `--metrics_out` `--init_from` `--dtype` `--compile` `--rope_scaling_factor` `--rope_scaling_type` `--num_experts` `--num_experts_per_tok` `--moe_aux_loss_weight` `--chunk_mb` |
-| `sft` | `--work_dir` `--optimizer` `--epochs` `--batch_size` `--grad_accum` `--lr` `--muon_lr` `--max_samples` `--target_steps` `--log_every` `--save_every` `--lora_rank` `--lora_alpha` `--dtype` `--compile` `--grad_checkpoint` `--chunk_mb` |
-| `dpo` | `--work_dir` `--base_ckpt` `--data` `--steps` `--lr` `--beta` `--batch_size` `--grad_accum` `--chunk_mb` `--dtype` `--out_name` |
-| `grpo` | `--work_dir` `--steps` `--group_size` `--lr` `--kl_beta` `--verifier_timeout` `--chunk_mb` |
-| `reason` | `--work_dir` `--base_ckpt` `--out_name` `--data` `--steps` `--batch_size` `--grad_accum` `--lr` `--think_weight` `--dtype` `--grad_checkpoint` `--compile` `--chunk_mb` |
+| `pretrain` | `--work_dir` `--optimizer` `--use_qk_norm` `--z_loss` `--vocab_size` `--hidden_size` `--num_layers` `--num_heads` `--num_kv_heads` `--intermediate_size` `--rope_theta` `--grad_checkpoint` `--target_steps` `--total_steps` `--batch_size` `--grad_accum` `--seq_len` `--lr` `--muon_lr` `--min_lr` `--warmup_steps` `--save_every` `--log_every` `--eval_every` `--eval_blocks` `--metrics_out` `--init_from` `--dtype` `--compile` `--rope_scaling_factor` `--rope_scaling_type` `--original_max_position_embeddings` `--num_experts` `--num_experts_per_tok` `--moe_aux_loss_weight` `--chunk_mb` |
+| `sft` | `--work_dir` `--optimizer` `--epochs` `--batch_size` `--grad_accum` `--lr` `--muon_lr` `--max_samples` `--target_steps` `--log_every` `--seed` `--metrics_out` `--reset_resume` `--save_every` `--lora_rank` `--lora_alpha` `--dtype` `--compile` `--grad_checkpoint` `--chunk_mb` |
+| `dpo` | `--work_dir` `--base_ckpt` `--data` `--steps` `--lr` `--beta` `--batch_size` `--grad_accum` `--seed` `--save_every` `--reset_resume` `--metrics_out` `--chunk_mb` `--dtype` `--out_name` |
+| `grpo` | `--work_dir` `--steps` `--group_size` `--lr` `--kl_beta` `--seed` `--save_every` `--reset_resume` `--metrics_out` `--verifier_timeout` `--chunk_mb` |
+| `reason` | `--work_dir` `--base_ckpt` `--out_name` `--data` `--steps` `--batch_size` `--grad_accum` `--lr` `--think_weight` `--seed` `--save_every` `--log_every` `--metrics_out` `--repeat_tasks` `--repeat_handcrafted` `--reset_resume` `--dtype` `--grad_checkpoint` `--compile` `--chunk_mb` |
 | `merge` | `--method` `--ckpts` `--out` `--base` `--weights` `--scales` `--t` `--density` `--drop_rate` `--seed` `--chunk_mb` |
 | `export-gguf` | `--ckpt` `--tokenizer` `--out` `--quant` `--name` `--modelfile` `--chunk_mb` |
 | `export-safetensors` | `--ckpt` `--out` `--dtype` |
@@ -49,13 +51,13 @@ Notas de flags:
 
 ```text
 usage: millm_studio [-h]
-                    {info,check,colab-status,colab-stop,data,tokenizer,pretrain,sft,dpo,grpo,reason,merge,export-gguf,export-safetensors,eval,watch,chat,ui}
+                    {info,check,colab-status,colab-stop,data,tokenizer,pretrain,sft,dpo,grpo,reason,merge,export-gguf,export-safetensors,eval,watch,chat,ui,data-factory,feedback-datasets}
                     ...
 
 MiLLM-Studio CLI
 
 positional arguments:
-  {info,check,colab-status,colab-stop,data,tokenizer,pretrain,sft,dpo,grpo,reason,merge,export-gguf,export-safetensors,eval,watch,chat,ui}
+  {info,check,colab-status,colab-stop,data,tokenizer,pretrain,sft,dpo,grpo,reason,merge,export-gguf,export-safetensors,eval,watch,chat,ui,data-factory,feedback-datasets}
     info                Muestra las mejoras y arquitectura de MiLLM-Studio
     check               Verifica entorno local, paquetes y modelos guardados
     colab-status        Estado de la sesión de Colab
@@ -78,6 +80,10 @@ positional arguments:
     watch               Ejecuta módulo watch (usa --help tras el subcomando)
     chat                Ejecuta módulo chat (usa --help tras el subcomando)
     ui                  Ejecuta módulo ui (usa --help tras el subcomando)
+    data-factory        Ejecuta módulo data-factory (usa --help tras el
+                        subcomando)
+    feedback-datasets   Ejecuta módulo feedback-datasets (usa --help tras el
+                        subcomando)
 
 options:
   -h, --help            show this help message and exit
@@ -126,7 +132,10 @@ options:
 ```text
 usage: __main__.py [-h] [--work_dir WORK_DIR] [--wiki_mb WIKI_MB]
                    [--vocab_size VOCAB_SIZE] [--custom_jsonl CUSTOM_JSONL]
-                   [--profile {v1,v2}] [--val_mb VAL_MB]
+                   [--profile {v1,v2}] [--val_mb VAL_MB] [--es_mb ES_MB]
+                   [--code_mb CODE_MB] [--sft_per_source SFT_PER_SOURCE]
+                   [--oasst_max OASST_MAX] [--casual_max CASUAL_MAX]
+                   [--code_sft_max CODE_SFT_MAX] [--no_dedup]
 
 Construye datasets y tokenizador BPE para MiLLM-Studio.
 
@@ -141,6 +150,94 @@ options:
                         casual).
   --val_mb VAL_MB       MB reservados como split held-out (val_tokens.bin +
                         val_heldout.txt; 0 = desactivar).
+  --es_mb ES_MB         MB máximos de texto español para entrenar el
+                        tokenizador BPE (default 60).
+  --code_mb CODE_MB     MB máximos de código para entrenar el tokenizador BPE
+                        (default 60).
+  --sft_per_source SFT_PER_SOURCE
+                        Tope de pares SFT por fuente de chat
+                        (UltraChat/SmolTalk; default 30000).
+  --oasst_max OASST_MAX
+                        Tope de pares SFT por OASST1/2 (default 12000).
+  --casual_max CASUAL_MAX
+                        Tope de pares de SpanishCasualChat (default 6000).
+  --code_sft_max CODE_SFT_MAX
+                        Tope total de ejemplos SFT de código, repartido
+                        proporcionalmente (default 60000).
+  --no_dedup            Desactiva la deduplicación por SHA-1 de documentos
+                        externos y pares SFT.
+```
+
+## `millm_studio data-factory --help`
+
+```text
+usage: millm_studio data-factory [-h] [--work_dir WORK_DIR]
+                                 [--out_dir OUT_DIR] [--input TIPO:RUTA]
+                                 [--seed SEED] [--minhash_bands MINHASH_BANDS]
+                                 [--minhash_rows MINHASH_ROWS] [--ngram NGRAM]
+                                 [--max_anchor_share MAX_ANCHOR_SHARE]
+                                 [--max_loop_ratio MAX_LOOP_RATIO]
+                                 [--max_word_share MAX_WORD_SHARE]
+                                 [--with_synthetic] [--with_followups]
+
+Fase 7 - Data Factory: dedup MinHash/LSH, naturalidad ES, sinteticos
+verificados y seguimiento.
+
+options:
+  -h, --help            show this help message and exit
+  --work_dir WORK_DIR   Work_dir base (default /content/mi_llm).
+  --out_dir OUT_DIR     Carpeta de salida (default <work_dir>/data/factory).
+  --input TIPO:RUTA     JSONL de entrada repetible, ej.
+                        sft:data/curriculum_estrecho_sft.jsonl.
+  --seed SEED           Semilla determinista (default 42).
+  --minhash_bands MINHASH_BANDS
+                        Bandas LSH (default 16).
+  --minhash_rows MINHASH_ROWS
+                        Filas por banda LSH (default 8).
+  --ngram NGRAM         Tamano de shingle en palabras (default 5).
+  --max_anchor_share MAX_ANCHOR_SHARE
+                        Fraccion maxima de respuestas con una misma frase
+                        ancla (default 0.02).
+  --max_loop_ratio MAX_LOOP_RATIO
+                        Fraccion maxima de 4-gramas repetidos (default 0.45).
+  --max_word_share MAX_WORD_SHARE
+                        Fraccion maxima de una misma palabra en respuestas
+                        largas (default 0.35).
+  --with_synthetic      Agrega pares sinteticos ES y Python verificados.
+  --with_followups      Genera preguntas de seguimiento multi-turno derivadas
+                        de los pares aceptados.
+```
+
+## `millm_studio feedback-datasets --help`
+
+```text
+usage: millm_studio feedback-datasets [-h] [--work_dir WORK_DIR]
+                                      [--out_dir OUT_DIR] [--arena ARENA]
+                                      [--sft SFT] [--dpo DPO]
+                                      [--messages MESSAGES]
+                                      [--corrections CORRECTIONS]
+                                      [--seed SEED]
+                                      [--minhash_bands MINHASH_BANDS]
+                                      [--minhash_rows MINHASH_ROWS]
+
+Fase 6b - Datasets propios curados ES + codigo desde Arena, SFT curado, DPO,
+mensajes y correcciones.
+
+options:
+  -h, --help            show this help message and exit
+  --work_dir WORK_DIR   Work_dir base (default /content/mi_llm).
+  --out_dir OUT_DIR     Carpeta de salida (default <work_dir>/data/propios).
+  --arena ARENA         JSONL de preferencias_arena_dpo.jsonl.
+  --sft SFT             JSONL de sft_curado_es.jsonl.
+  --dpo DPO             JSONL DPO de la receta 33.
+  --messages MESSAGES   JSONL de mensajes (recetas 22/26).
+  --corrections CORRECTIONS
+                        JSONL de correcciones humanas (contrato futuro).
+  --seed SEED           Semilla determinista (default 42).
+  --minhash_bands MINHASH_BANDS
+                        Bandas LSH (default 16).
+  --minhash_rows MINHASH_ROWS
+                        Filas por banda LSH (default 8).
 ```
 
 ## `millm_studio tokenizer --help`
@@ -180,6 +277,7 @@ usage: __main__.py [-h] [--work_dir WORK_DIR] [--optimizer {muon,adamw}]
                    [--dtype {auto,fp16,bf16}] [--compile]
                    [--rope_scaling_factor ROPE_SCALING_FACTOR]
                    [--rope_scaling_type {linear,yarn}]
+                   [--original_max_position_embeddings ORIGINAL_MAX_POSITION_EMBEDDINGS]
                    [--num_experts NUM_EXPERTS]
                    [--num_experts_per_tok NUM_EXPERTS_PER_TOK]
                    [--moe_aux_loss_weight MOE_AUX_LOSS_WEIGHT]
@@ -244,6 +342,9 @@ options:
   --rope_scaling_type {linear,yarn}
                         Tipo de escalado RoPE para contexto largo ('linear' o
                         'yarn').
+  --original_max_position_embeddings ORIGINAL_MAX_POSITION_EMBEDDINGS
+                        Contexto original para el cálculo YaRN (default:
+                        seq_len / rope_scaling_factor).
   --num_experts NUM_EXPERTS
                         Cantidad de expertos en SparseMoE por bloque (0 = MLP
                         SwiGLU denso).
@@ -264,10 +365,11 @@ usage: __main__.py [-h] [--work_dir WORK_DIR] [--optimizer {muon,adamw}]
                    [--epochs EPOCHS] [--batch_size BATCH_SIZE]
                    [--grad_accum GRAD_ACCUM] [--lr LR] [--muon_lr MUON_LR]
                    [--max_samples MAX_SAMPLES] [--target_steps TARGET_STEPS]
-                   [--log_every LOG_EVERY] [--save_every SAVE_EVERY]
-                   [--lora_rank LORA_RANK] [--lora_alpha LORA_ALPHA]
-                   [--dtype {auto,fp16,bf16}] [--compile] [--grad_checkpoint]
-                   [--chunk_mb CHUNK_MB]
+                   [--log_every LOG_EVERY] [--seed SEED]
+                   [--metrics_out METRICS_OUT] [--reset_resume]
+                   [--save_every SAVE_EVERY] [--lora_rank LORA_RANK]
+                   [--lora_alpha LORA_ALPHA] [--dtype {auto,fp16,bf16}]
+                   [--compile] [--grad_checkpoint] [--chunk_mb CHUNK_MB]
 
 Ajuste fino supervisado (SFT) para MiLLM.
 
@@ -283,6 +385,12 @@ options:
   --max_samples MAX_SAMPLES
   --target_steps TARGET_STEPS
   --log_every LOG_EVERY
+  --seed SEED           Semilla de entrenamiento (default 42).
+  --metrics_out METRICS_OUT
+                        JSONL de métricas (default:
+                        <work_dir>/out/sft_metrics.jsonl).
+  --reset_resume        Ignora y borra checkpoints/sft_resume.pt antes de
+                        entrenar.
   --save_every SAVE_EVERY
                         Guardar checkpoint reanudable cada N pasos (0 = solo
                         al final).
@@ -308,8 +416,9 @@ options:
 usage: __main__.py [-h] [--work_dir WORK_DIR] [--base_ckpt BASE_CKPT]
                    [--data DATA] [--steps STEPS] [--lr LR] [--beta BETA]
                    [--batch_size BATCH_SIZE] [--grad_accum GRAD_ACCUM]
-                   [--chunk_mb CHUNK_MB] [--dtype {auto,fp16,bf16}]
-                   [--out_name OUT_NAME]
+                   [--seed SEED] [--save_every SAVE_EVERY] [--reset_resume]
+                   [--metrics_out METRICS_OUT] [--chunk_mb CHUNK_MB]
+                   [--dtype {auto,fp16,bf16}] [--out_name OUT_NAME]
 
 Alineación DPO (Direct Preference Optimization) para MiLLM.
 
@@ -325,6 +434,15 @@ options:
   --beta BETA
   --batch_size BATCH_SIZE
   --grad_accum GRAD_ACCUM
+  --seed SEED           Semilla de entrenamiento (default 42).
+  --save_every SAVE_EVERY
+                        Guardar checkpoint reanudable cada N pasos (0 = solo
+                        al final).
+  --reset_resume        Ignora y borra checkpoints/dpo_resume.pt antes de
+                        entrenar.
+  --metrics_out METRICS_OUT
+                        JSONL de métricas (default:
+                        <work_dir>/out/dpo_metrics.jsonl).
   --chunk_mb CHUNK_MB   Tamaño máximo en MB de cada .partN al exportar (0 =
                         solo .pt, sin partes).
   --dtype {auto,fp16,bf16}
@@ -338,6 +456,8 @@ options:
 ```text
 usage: __main__.py [-h] [--work_dir WORK_DIR] [--steps STEPS]
                    [--group_size GROUP_SIZE] [--lr LR] [--kl_beta KL_BETA]
+                   [--seed SEED] [--save_every SAVE_EVERY] [--reset_resume]
+                   [--metrics_out METRICS_OUT]
                    [--verifier_timeout VERIFIER_TIMEOUT] [--chunk_mb CHUNK_MB]
 
 Auto-práctica GRPO con verificador Python real.
@@ -349,6 +469,15 @@ options:
   --group_size GROUP_SIZE
   --lr LR
   --kl_beta KL_BETA
+  --seed SEED           Semilla de entrenamiento (default 42).
+  --save_every SAVE_EVERY
+                        Guardar checkpoint reanudable cada N pasos (0 = solo
+                        al final).
+  --reset_resume        Ignora y borra checkpoints/grpo_resume.pt antes de
+                        entrenar.
+  --metrics_out METRICS_OUT
+                        JSONL de métricas (default:
+                        <work_dir>/out/grpo_metrics.jsonl).
   --verifier_timeout VERIFIER_TIMEOUT
                         Timeout en segundos por ejecución del verificador de
                         tests (default 10.0).
@@ -362,18 +491,21 @@ options:
 usage: __main__.py [-h] [--work_dir WORK_DIR] [--base_ckpt BASE_CKPT]
                    [--out_name OUT_NAME] [--data DATA] [--steps STEPS]
                    [--batch_size BATCH_SIZE] [--grad_accum GRAD_ACCUM]
-                   [--lr LR] [--think_weight THINK_WEIGHT]
+                   [--lr LR] [--think_weight THINK_WEIGHT] [--seed SEED]
+                   [--save_every SAVE_EVERY] [--log_every LOG_EVERY]
+                   [--metrics_out METRICS_OUT] [--repeat_tasks REPEAT_TASKS]
+                   [--repeat_handcrafted REPEAT_HANDCRAFTED] [--reset_resume]
                    [--dtype {auto,fp16,bf16}] [--grad_checkpoint] [--compile]
                    [--chunk_mb CHUNK_MB]
 
-Entrenamiento estilo R1 (<think>...</think>) para MiLLM-ES.
+Entrenamiento estilo R1 ( thinking...</think>) para MiLLM-ES.
 
 options:
   -h, --help            show this help message and exit
   --work_dir WORK_DIR
   --base_ckpt BASE_CKPT
   --out_name OUT_NAME
-  --data DATA           JSONL opcional con trazas <think> (single-turn o
+  --data DATA           JSONL opcional con trazas thinking (single-turn o
                         messages multi-turno). Si se omite, genera
                         sft_reasoning.jsonl por defecto.
   --steps STEPS
@@ -381,6 +513,23 @@ options:
   --grad_accum GRAD_ACCUM
   --lr LR
   --think_weight THINK_WEIGHT
+  --seed SEED           Semilla de entrenamiento (default 42).
+  --save_every SAVE_EVERY
+                        Guardar checkpoint reanudable cada N pasos (0 = solo
+                        al final).
+  --log_every LOG_EVERY
+                        Loggear pérdida cada N pasos.
+  --metrics_out METRICS_OUT
+                        JSONL de métricas (default:
+                        <work_dir>/out/reason_metrics.jsonl).
+  --repeat_tasks REPEAT_TASKS
+                        Repeticiones por tarea del set integrado cuando no se
+                        pasa --data (default 3).
+  --repeat_handcrafted REPEAT_HANDCRAFTED
+                        Repeticiones de los ejemplos curados en español cuando
+                        no se pasa --data (default 2).
+  --reset_resume        Ignora y borra checkpoints/reason_resume.pt antes de
+                        entrenar.
   --dtype {auto,fp16,bf16}
                         Precisión AMP en CUDA.
   --grad_checkpoint     Activa gradient checkpointing para ahorrar VRAM en
@@ -436,7 +585,7 @@ options:
 
 ```text
 usage: __main__.py [-h] --ckpt CKPT --tokenizer TOKENIZER --out OUT
-                   [--quant {f32,f16,q8_0}] [--name NAME]
+                   [--quant {f32,f16,q8_0,q4_0}] [--name NAME]
                    [--modelfile MODELFILE] [--chunk_mb CHUNK_MB]
 
 Exporta checkpoints .pt de MiLLM a formato binario GGUF v3 (puro
@@ -448,7 +597,7 @@ options:
   --tokenizer TOKENIZER
                         Ruta al archivo tokenizer.json.
   --out OUT             Ruta de salida para el archivo .gguf.
-  --quant {f32,f16,q8_0}
+  --quant {f32,f16,q8_0,q4_0}
                         Formato de pesos en GGUF (default: q8_0).
   --name NAME           Nombre opcional en metadata general.name.
   --modelfile MODELFILE
@@ -506,7 +655,8 @@ options:
                         Archivo Markdown de salida.
   --out_json OUT_JSON, --out-json OUT_JSON
                         Reporte JSON completo.
-  --golden              Evalúa los 20 prompts fijos con rúbrica y pass@1.
+  --golden              Evalúa los prompts fijos versionados en
+                        eval/golden_prompts.json con rúbrica y pass@1.
   --rubric_file RUBRIC_FILE
                         JSON alternativo de prompts con rúbrica.
   --val_bin VAL_BIN     Split held-out val_tokens.bin para medir

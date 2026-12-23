@@ -62,6 +62,17 @@ PRESETS: Dict[str, Dict[str, Any]] = {
         "qk_norm": True,
         "recommended_gpu": "A100 (bf16 + --grad_checkpoint + --compile + backup Drive)",
     },
+    "300m": {
+        "vocab_size": 32000,
+        "hidden_size": 1024,
+        "num_layers": 24,
+        "num_heads": 16,
+        "num_kv_heads": 4,
+        "intermediate_size": 2816,
+        "seq_len": 2048,
+        "qk_norm": True,
+        "recommended_gpu": "A100 40/80 GB (bf16 + --grad_checkpoint + --compile + backup Drive)",
+    },
 }
 
 
@@ -146,7 +157,7 @@ def main() -> int:
         "--preset",
         choices=sorted(PRESETS.keys()),
         default="120m",
-        help="Preset base (53m, 88m, 120m, 150m, 250m).",
+        help="Preset base (53m, 88m, 120m, 150m, 250m, 300m).",
     )
     parser.add_argument("--vocab_size", type=int, default=None)
     parser.add_argument("--hidden_size", type=int, default=None)

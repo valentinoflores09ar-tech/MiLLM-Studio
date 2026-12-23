@@ -37,7 +37,7 @@ def cmd_info() -> int:
     print("Tokenizador: Byte-Level BPE propio (16.384 tokens, español + código) y perfiles data v1/v2")
     print("Post-entrenamiento: SFT (completo o LoRA liviano --lora_rank), DPO (dpo) y GRPO (40 tareas Python)")
     print("Razonamiento visible: bloques <think> (/pensar), traza token-a-token (/debug) y SFT R1 (reason)")
-    print("Fusión, safetensors y GGUF v3: Linear/SLERP/TA/TIES/DARE-TIES + export-safetensors + export-gguf (f32/f16/q8_0 + Modelfile)")
+    print("Fusión, safetensors y GGUF v3: Linear/SLERP/TA/TIES/DARE-TIES + export-safetensors + export-gguf (f32/f16/q8_0/q4_0 + Modelfile)")
     print("Evaluación y monitoreo: val_bpb, perplejidad, rúbrica golden (--golden) y dashboard TUI (watch)")
     print("Motor offline NumPy: inferencia CPU sin PyTorch en fp32 / int8 (--mode auto|numpy)")
     print("Chat terminal y Web UI: python -m millm_studio chat | python -m millm_studio ui")
@@ -88,6 +88,8 @@ def main(argv=None) -> int:
         "watch",
         "chat",
         "ui",
+        "data-factory",
+        "feedback-datasets",
     ):
         sub.add_parser(name, add_help=False, help=f"Ejecuta módulo {name} (usa --help tras el subcomando)")
 
@@ -143,5 +145,11 @@ def main(argv=None) -> int:
         return sub_main(rest) or 0
     if cmd == "ui":
         from .web_ui import main as sub_main
+        return sub_main(rest) or 0
+    if cmd == "data-factory":
+        from .data_factory import main as sub_main
+        return sub_main(rest) or 0
+    if cmd == "feedback-datasets":
+        from .feedback_datasets import main as sub_main
         return sub_main(rest) or 0
     return 1

@@ -27,6 +27,7 @@ class MiLLMConfig:
     num_experts_per_tok: int = 2
     moe_aux_loss_weight: float = 0.01
     rope_scaling_type: str = "linear"
+    original_max_position_embeddings: Optional[int] = None
 
     def __post_init__(self) -> None:
         int_fields = (
@@ -90,6 +91,16 @@ class MiLLMConfig:
             raise ValueError(
                 f"MiLLMConfig.rope_scaling_type debe ser 'linear' o 'yarn', recibido {self.rope_scaling_type!r}."
             )
+        if self.original_max_position_embeddings is not None:
+            if (
+                isinstance(self.original_max_position_embeddings, bool)
+                or not isinstance(self.original_max_position_embeddings, int)
+                or self.original_max_position_embeddings <= 0
+            ):
+                raise ValueError(
+                    "MiLLMConfig.original_max_position_embeddings debe ser un entero positivo o None, "
+                    f"recibido {self.original_max_position_embeddings!r}."
+                )
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -322,6 +333,7 @@ class MiLLM(nn.Module):
             cfg.rope_theta,
             cfg.rope_scaling_factor,
             scaling_type=cfg.rope_scaling_type,
+            original_max_position_embeddings=cfg.original_max_position_embeddings,
         )
         self.register_buffer("rope_cos", cos, persistent=False)
         self.register_buffer("rope_sin", sin, persistent=False)
@@ -347,6 +359,7 @@ class MiLLM(nn.Module):
         rope_theta: Optional[float] = None,
         rope_scaling_factor: Optional[float] = None,
         rope_scaling_type: Optional[str] = None,
+        original_max_position_embeddings: Optional[int] = None,
     ) -> Tuple["MiLLM", MiLLMConfig]:
         """Carga checkpoints v1 (sin qk_norm), v2 (denso) y v3 (SparseMoE / YaRN)."""
         ckpt = torch.load(path, map_location="cpu", weights_only=True)
@@ -362,6 +375,8 @@ class MiLLM(nn.Module):
             raw_cfg["rope_scaling_factor"] = float(rope_scaling_factor)
         if rope_scaling_type is not None:
             raw_cfg["rope_scaling_type"] = str(rope_scaling_type)
+        if original_max_position_embeddings is not None:
+            raw_cfg["original_max_position_embeddings"] = int(original_max_position_embeddings)
         valid_fields = {f.name for f in fields(MiLLMConfig)}
         filtered = {k: v for k, v in raw_cfg.items() if k in valid_fields}
         cfg = MiLLMConfig(**filtered)

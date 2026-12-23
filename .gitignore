@@ -37,3 +37,10 @@ venv/
 target/
 .DS_Store
 Thumbs.db
+
+# Temporales, imagenes no usadas y lockfile local desactualizado
+Gemini_Generated_Image_*.jpeg
+.archify/
+tmp_smoke_*/
+motivacion.txt
+crates/Cargo.lock

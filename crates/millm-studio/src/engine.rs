@@ -14,6 +14,8 @@ pub enum EngineError {
     Io(#[from] std::io::Error),
     #[error("Archivo GGUF invalido: {0}")]
     InvalidGguf(String),
+    #[error("GGUF no soportado por el motor nativo: {0}")]
+    UnsupportedGguf(String),
     #[error("Error ejecutando motor de inferencia: {0}")]
     Runtime(String),
 }
@@ -106,6 +108,8 @@ pub trait InferenceBackend: Send + Sync {
     fn generate(&self, req: &GenerateRequest) -> Result<GenerateResponse, EngineError>;
 }
 
+pub use crate::native_engine::{AutoBackend, NativeGgufBackend};
+
 /// Motor de respaldo y testing deterministico (sin GPU ni binarios externos).
 /// Permite validar la API OpenAI, streaming SSE y UI en entornos CI o 4 GB sin modelo cargado.
 #[derive(Debug, Default)]
@@ -132,7 +136,7 @@ impl InferenceBackend for EchoTestBackend {
                 .take(12)
                 .enumerate()
                 .map(|(i, w)| {
-                    let p0 = if i % 3 == 0 { 0.82 } else { 0.56 };
+                    let p0 = if i.is_multiple_of(3) { 0.82 } else { 0.56 };
                     let p1 = (1.0 - p0) * 0.65;
                     let p2 = (1.0 - p0) * 0.35;
                     TokenTrace {

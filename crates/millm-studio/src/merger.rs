@@ -241,6 +241,11 @@ pub fn merge_tensor_vectors(
     drop_rate: f32,
     seed: u64,
 ) -> Result<Vec<f32>, MergeError> {
+    if branches.is_empty() {
+        return Err(MergeError::InvalidInput(
+            "Se necesita al menos una rama para fusionar".to_string(),
+        ));
+    }
     let n = branches[0].len();
     for b in branches {
         if b.len() != n {
@@ -248,6 +253,11 @@ pub fn merge_tensor_vectors(
                 "Longitudes de tensor distintas entre ramas".to_string(),
             ));
         }
+    }
+    if method == MergeMethod::Slerp && branches.len() != 2 {
+        return Err(MergeError::InvalidInput(
+            "SLERP requiere exactamente 2 ramas".to_string(),
+        ));
     }
 
     match method {
@@ -308,6 +318,11 @@ pub fn merge_tensor_vectors(
             let base = base_opt.ok_or_else(|| {
                 MergeError::InvalidInput("task_arithmetic requiere base_path".to_string())
             })?;
+            if base.len() != n {
+                return Err(MergeError::ShapeMismatch(
+                    "Longitud de base distinta a las ramas".to_string(),
+                ));
+            }
             let mut out = base.to_vec();
             for (b, &w) in branches.iter().zip(weights.iter()) {
                 for i in 0..n {
@@ -320,6 +335,11 @@ pub fn merge_tensor_vectors(
             let base = base_opt.ok_or_else(|| {
                 MergeError::InvalidInput("TIES / DARE-TIES requiere base_path".to_string())
             })?;
+            if base.len() != n {
+                return Err(MergeError::ShapeMismatch(
+                    "Longitud de base distinta a las ramas".to_string(),
+                ));
+            }
             let keep_prob = if method == MergeMethod::DareTies {
                 1.0 - drop_rate
             } else {
@@ -500,13 +520,15 @@ pub fn merge_safetensors_streaming(
     }
 
     let mut header_bytes = serde_json::to_vec(&serde_json::Value::Object(full_header))?;
-    while header_bytes.len() % 8 != 0 {
+    while !header_bytes.len().is_multiple_of(8) {
         header_bytes.push(b' ');
     }
     let header_len_u64 = header_bytes.len() as u64;
 
     if let Some(parent) = out_path.parent() {
-        fs::create_dir_all(parent)?;
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
     }
     let tmp_path = out_path.with_extension("safetensors.tmp");
     let mut bytes_written: u64 = 0;

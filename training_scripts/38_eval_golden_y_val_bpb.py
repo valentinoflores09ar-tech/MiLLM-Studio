@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""38 - Release Gate v1.4.0: evaluacion con 20 prompts golden + val_bpb/val_ppl.
+"""38 - Release Gate v1.4.0: evaluacion con 30 prompts golden + val_bpb/val_ppl.
 
 Objetivo:
     Orquestar la evaluacion integral de calidad (Release Gate) llamando a
     `millm_studio eval` en modo `numpy` (sin torch, ideal PC 4 GB) o `local`
-    con los 20 prompts golden con rubrica automatica (--golden: identidad,
+    con los 30 prompts golden con rubrica automatica (--golden: identidad,
     codigo Python ejecutable, razonamiento y conocimiento) y medicion de
     bits-per-byte held-out (--val_bin + --val_meta o --val_text alternativo),
     generando reportes Markdown y JSON completos.
@@ -94,7 +94,7 @@ def _stage_file_inside(src: str, dst: str, dry_run: bool = False) -> None:
 
 def main() -> int:
     common.utf8_stdout()
-    parser = common.make_parser("38 - Evaluacion Release Gate (20 prompts golden + val_bpb).")
+    parser = common.make_parser("38 - Evaluacion Release Gate (30 prompts golden + val_bpb).")
     parser.add_argument("--mode", choices=["numpy", "local"], default="numpy", help="Motor de inferencia (default numpy).")
     parser.add_argument("--model_dir", "--work_dir", dest="model_dir", default="/content/mi_llm", help="Carpeta con tokenizer.json y checkpoints.")
     parser.add_argument(
@@ -122,7 +122,7 @@ def main() -> int:
     common.add_dry_run(parser)
     args, _ = parser.parse_known_args()
 
-    common.print_header("38 - Release Gate v1.4.0 (Golden 20 prompts + val_bpb)")
+    common.print_header("38 - Release Gate (Golden 30 prompts + val_bpb)")
     common.check_repo(args.dry_run)
     if args.val_seq_len < 8 or args.val_max_blocks < 1:
         common.fail("--val_seq_len debe ser >= 8 y --val_max_blocks >= 1.")
