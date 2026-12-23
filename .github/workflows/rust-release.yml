@@ -18,6 +18,15 @@ jobs:
         working-directory: crates
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux GTK & WebKitGTK dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libxdo-dev \
+            libssl-dev \
+            pkg-config
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -79,6 +88,15 @@ jobs:
         working-directory: crates
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux GTK & WebKitGTK dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libxdo-dev \
+            libssl-dev \
+            pkg-config
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

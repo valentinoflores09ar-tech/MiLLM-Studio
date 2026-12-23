@@ -3,356 +3,923 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MiLLM-Studio v2.0 — Laboratorio Local</title>
+  <title>MiLLM Studio</title>
   <link rel="icon" href="/assets/favicon.ico" sizes="any" />
   <style>
     :root {
-      --bg: #0b0f17;
-      --panel: #131a26;
-      --panel-2: #192233;
-      --border: #273248;
-      --text: #e6edf7;
-      --muted: #8ea0bd;
+      --bg: #0b0e14;
+      --sidebar: #10141d;
+      --panel: #141923;
+      --panel-2: #1a2130;
+      --hover: #1e2636;
+      --border: #222b3d;
+      --border-strong: #313f59;
+      --text: #eef2f7;
+      --text-soft: #b8c4d6;
+      --muted: #7f8fa8;
       --accent: #38bdf8;
-      --accent-2: #22c55e;
-      --warn: #f59e0b;
-      --danger: #ef4444;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --orange: #ff6b2b;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+      --mono: "Cascadia Mono", ui-monospace, Consolas, "SFMono-Regular", monospace;
     }
+
     * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; overflow: hidden; }
     body {
-      margin: 0;
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      display: flex;
       background: var(--bg);
       color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
       line-height: 1.45;
     }
-    header {
+
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #263144; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #34435d; }
+
+    /* ---------- Sidebar izquierda tipo app nativa ---------- */
+    .sidebar {
+      width: 244px;
+      flex: 0 0 244px;
+      height: 100vh;
       display: flex;
-      justify-content: space-between;
+      flex-direction: column;
+      background: var(--sidebar);
+      border-right: 1px solid var(--border);
+      padding: 14px 10px 10px;
+      user-select: none;
+    }
+
+    .brand-block {
+      display: flex;
       align-items: center;
-      padding: 12px 20px;
+      gap: 10px;
+      padding: 4px 8px 14px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+
+    .brand-logo {
+      display: block;
+      width: 34px;
+      height: 34px;
+      object-fit: cover;
+      border-radius: 9px;
+      flex: 0 0 auto;
+    }
+
+    .brand-title {
+      font-weight: 700;
+      font-size: 0.98rem;
+      letter-spacing: -0.01em;
+      line-height: 1.15;
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+
+    .nav-scroll {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding-right: 2px;
+    }
+
+    .nav-group-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      padding: 0 10px 5px;
+    }
+
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .tab-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-soft);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 0.12s ease, color 0.12s ease;
+    }
+
+    .tab-btn svg {
+      flex: 0 0 auto;
+      opacity: 0.78;
+    }
+
+    .tab-btn:hover {
+      background: var(--hover);
+      color: var(--text);
+    }
+
+    .tab-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: rgba(56, 189, 248, 0.25);
+      font-weight: 600;
+    }
+
+    .tab-btn.active svg { opacity: 1; }
+
+    .sidebar-footer {
+      margin-top: 10px;
+      padding: 10px;
+      border-radius: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .engine-dot-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 8px rgba(52, 211, 153, 0.55);
+      flex: 0 0 auto;
+    }
+
+    .status-dot.err { background: var(--danger); box-shadow: none; }
+
+    .status-line {
+      font-size: 11.5px;
+      color: var(--muted);
+      line-height: 1.35;
+      overflow-wrap: anywhere;
+    }
+
+    .update-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 2px;
+    }
+
+    #updateStatus a { color: var(--accent); }
+
+    /* ---------- Workspace principal ---------- */
+    .workspace {
+      flex: 1 1 auto;
+      min-width: 0;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+    }
+
+    .topbar {
+      flex: 0 0 54px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 20px;
       background: var(--panel);
       border-bottom: 1px solid var(--border);
-      flex-wrap: wrap;
+      position: relative;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .topbar-title {
+      font-size: 15px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .topbar-sub {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 0 0 auto;
+    }
+
+    .topbar-right select {
+      width: auto;
+      min-width: 210px;
+      max-width: 280px;
+      padding: 6px 10px;
+      font-size: 12.5px;
+      background: var(--bg);
+      border-radius: 8px;
+    }
+
+    .params-popover {
+      position: absolute;
+      top: 58px;
+      right: 20px;
+      z-index: 40;
+      width: 300px;
+      padding: 14px;
+      border-radius: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+      display: none;
+      flex-direction: column;
       gap: 10px;
     }
-    .brand { font-weight: 700; font-size: 1.05rem; letter-spacing: 0.3px; }
-    .brand span { color: var(--accent); }
-    .brand-block { display: flex; align-items: center; gap: 10px; min-width: 0; }
-    .brand-logo { display: block; height: 40px; width: auto; flex: 0 0 auto; border-radius: 8px; }
-    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-    .tab-btn {
-      background: var(--panel-2);
-      color: var(--muted);
-      border: 1px solid var(--border);
-      padding: 7px 12px;
-      border-radius: 6px;
-      cursor: pointer;
-      font-size: 0.88rem;
+
+    .params-popover.open { display: flex; }
+
+    .main-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
     }
-    .tab-btn.active {
-      background: var(--accent);
-      color: #06131f;
-      border-color: var(--accent);
-      font-weight: 600;
+
+    .panel {
+      display: none;
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 20px 24px 28px;
     }
-    main { max-width: 1120px; margin: 18px auto; padding: 0 16px 32px; }
-    .panel { display: none; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+
     .panel.active { display: block; }
-    .row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
-    .col { flex: 1; min-width: 240px; }
-    label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+
+    .panel.chat-panel.active {
+      display: flex;
+      flex-direction: column;
+      padding: 0;
+      overflow: hidden;
+    }
+
+    .panel-inner {
+      max-width: 1040px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* ---------- Controles y tarjetas ---------- */
+    .card-box {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
+    .col { flex: 1 1 200px; min-width: 0; }
+
+    label {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+
     input, select, textarea {
       width: 100%;
-      background: #0d131d;
+      background: var(--bg);
       color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 8px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 8px 11px;
       font: inherit;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.12s ease, box-shadow 0.12s ease;
     }
+
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
+    }
+
     button.primary {
       background: var(--accent);
-      color: #04121d;
+      color: #06131f;
       border: none;
-      border-radius: 6px;
-      padding: 9px 15px;
-      font-weight: 600;
+      border-radius: 8px;
+      padding: 8px 16px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
       cursor: pointer;
+      white-space: nowrap;
+      transition: filter 0.12s ease;
     }
+
+    button.primary:hover { filter: brightness(1.08); }
+
     button.secondary {
       background: var(--panel-2);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 8px 12px;
+      color: var(--text-soft);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 7px 13px;
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    button.secondary:hover { color: var(--text); background: var(--hover); }
+
+    button.danger {
+      background: rgba(248, 113, 113, 0.12);
+      color: var(--danger);
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      border-radius: 8px;
+      padding: 7px 13px;
+      font: inherit;
+      font-size: 12.5px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    button.danger:hover { background: rgba(248, 113, 113, 0.22); }
+    .btn-sm { padding: 4px 9px !important; font-size: 11.5px !important; }
+    button:disabled { opacity: 0.55; cursor: wait; }
+
+    /* ---------- Chat full-height tipo Discord / LM Studio ---------- */
+    .chat-stream-wrap {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 20px 28px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .chat-log {
+      width: 100%;
+      max-width: 860px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .chat-empty {
+      margin: auto;
+      max-width: 560px;
+      text-align: center;
+      padding: 28px 16px;
+    }
+
+    .chat-empty-mark {
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
+      margin: 0 auto 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--accent-soft);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: var(--accent);
+    }
+
+    .chat-empty h2 { margin: 0 0 6px; font-size: 1.2rem; }
+    .chat-empty p { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
+
+    .prompt-chips {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .prompt-chip {
+      padding: 7px 13px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--panel);
+      color: var(--text-soft);
+      font: inherit;
+      font-size: 12.5px;
       cursor: pointer;
     }
-    .chat-log {
-      height: 360px;
-      overflow-y: auto;
-      background: #090d14;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px;
-      margin-bottom: 12px;
+
+    .prompt-chip:hover { color: var(--text); border-color: var(--accent); }
+
+    .msg {
+      padding: 12px 15px;
+      border-radius: 12px;
+      line-height: 1.55;
+      font-size: 13.5px;
+      word-break: break-word;
     }
-    .msg { margin-bottom: 12px; padding: 10px 12px; border-radius: 8px; }
-    .msg.user { background: #172336; border-left: 3px solid var(--accent); }
-    .msg.assistant { background: #101926; border-left: 3px solid var(--accent-2); }
-    details.think { background: #0c121c; border: 1px dashed var(--border); border-radius: 6px; padding: 6px 10px; margin-bottom: 8px; font-size: 0.88rem; color: var(--muted); }
+
+    .msg.user {
+      align-self: flex-end;
+      max-width: 82%;
+      background: #17273b;
+      border: 1px solid rgba(56, 189, 248, 0.32);
+    }
+
+    .msg.assistant {
+      align-self: stretch;
+      background: var(--panel);
+      border: 1px solid var(--border);
+    }
+
+    .msg strong {
+      display: block;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .msg.user strong { color: var(--accent); }
+    .msg.assistant strong { color: var(--ok); }
+    .msg p { margin: 0; }
+
+    details.think {
+      background: #0d121b;
+      border: 1px dashed var(--border-strong);
+      border-radius: 8px;
+      padding: 7px 11px;
+      margin-bottom: 8px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
     details.think summary { cursor: pointer; color: var(--accent); font-weight: 600; }
-    .xray-wrap { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+
+    #xrayPanel {
+      width: 100%;
+      max-width: 860px;
+      margin: 12px auto 0;
+    }
+    #xrayPanel h4 { margin: 0 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .xray-wrap { display: flex; flex-wrap: wrap; gap: 4px; }
     .xray-tok {
       padding: 3px 6px;
-      border-radius: 4px;
-      font-family: monospace;
-      font-size: 0.82rem;
+      border-radius: 5px;
+      font-family: var(--mono);
+      font-size: 11.5px;
       border: 1px solid var(--border);
       cursor: help;
     }
-    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-weight: 600; }
-    .badge { padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; }
-    .ok { background: rgba(34, 197, 94, 0.18); color: #4ade80; }
-    .warn { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
-    pre { background: #090d14; border: 1px solid var(--border); border-radius: 6px; padding: 10px; overflow-x: auto; font-size: 0.85rem; }
-    svg.chart { width: 100%; height: 210px; background: #090d14; border: 1px solid var(--border); border-radius: 8px; }
-    .status-line { font-size: 0.82rem; color: var(--muted); }
-    .update-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
-    .btn-sm { padding: 4px 9px; font-size: 0.8rem; }
-    button:disabled { opacity: 0.6; cursor: wait; }
-    #updateStatus a { color: var(--accent); }
-    .card-box { background: #0d131d; border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
-    .confirm-box { background: rgba(245, 158, 11, 0.10); border: 1px solid var(--warn); border-radius: 8px; padding: 12px; margin-bottom: 12px; display: none; }
-    .pair-code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 2.2rem; letter-spacing: 0.35rem; font-weight: 700; color: var(--accent); margin: 8px 0; }
-    .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-    .pill { padding: 3px 8px; border-radius: 999px; font-size: 0.76rem; border: 1px solid var(--border); background: var(--panel-2); }
-    .pill.green { border-color: rgba(34, 197, 94, 0.45); color: #4ade80; }
-    .pill.yellow { border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
-    button.danger { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.5); border-radius: 6px; padding: 8px 12px; cursor: pointer; }
+
+    .composer-wrap {
+      flex: 0 0 auto;
+      padding: 12px 24px 16px;
+      border-top: 1px solid var(--border);
+      background: var(--panel);
+    }
+
+    .composer-inner {
+      max-width: 860px;
+      margin: 0 auto;
+      display: flex;
+      gap: 8px;
+      align-items: flex-end;
+    }
+
+    .composer-inner textarea {
+      flex: 1 1 auto;
+      min-height: 44px;
+      max-height: 160px;
+      resize: none;
+      border-radius: 12px;
+      padding: 10px 14px;
+      line-height: 1.4;
+    }
+
+    .copilot-top-config {
+      flex: 0 0 auto;
+      padding: 14px 24px 10px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(20, 25, 35, 0.55);
+    }
+
+    .copilot-top-inner { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+
+    .confirm-box {
+      max-width: 860px;
+      margin: 10px auto 0;
+      background: rgba(251, 191, 36, 0.09);
+      border: 1px solid rgba(251, 191, 36, 0.55);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: none;
+    }
+
+    /* ---------- Tablas, Badges, Gráficas ---------- */
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; }
+    .badge { padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+    .ok { background: rgba(52, 211, 153, 0.16); color: var(--ok); }
+    .warn { background: rgba(251, 191, 36, 0.16); color: var(--warn); }
+    pre {
+      margin: 0;
+      background: #080b10;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-soft);
+    }
+    svg.chart { width: 100%; height: 240px; background: #080b10; border: 1px solid var(--border); border-radius: 10px; }
+    .pair-code { font-family: var(--mono); font-size: 2.3rem; letter-spacing: 0.35rem; font-weight: 700; color: var(--accent); margin: 10px 0; }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill { padding: 3px 9px; border-radius: 999px; font-size: 11px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text-soft); }
+    .pill.green { border-color: rgba(52, 211, 153, 0.4); color: var(--ok); }
+    .pill.yellow { border-color: rgba(251, 191, 36, 0.4); color: var(--warn); }
+    .hidden { display: none !important; }
   </style>
 </head>
 <body>
-  <header>
+  <aside class="sidebar" aria-label="Navegación principal">
     <div class="brand-block">
-      <img class="brand-logo" src="/assets/logo-mark.png" alt="" width="65" height="40" />
+      <img class="brand-logo" src="/assets/logo-mark.png" alt="" width="34" height="34" />
       <div>
-        <div class="brand">MiLLM-Studio <span>v2.0 Rust</span></div>
-        <div class="status-line" id="healthLine">Conectando a 127.0.0.1...</div>
-        <div class="update-row">
-          <button class="secondary btn-sm" id="checkUpdateBtn" type="button">Buscar actualización</button>
-          <span class="status-line" id="updateStatus" aria-live="polite"></span>
-        </div>
+        <div class="brand-title">MiLLM Studio</div>
+        <div class="brand-sub">v2.0 · Rust Native</div>
       </div>
     </div>
-    <nav class="tabs">
-      <button class="tab-btn active" data-tab="chat">Chat + X-Ray</button>
-      <button class="tab-btn" data-tab="copilot">Copiloto BYOK</button>
-      <button class="tab-btn" data-tab="compare">Split Compare</button>
-      <button class="tab-btn" data-tab="models">Modelos y Hardware</button>
-      <button class="tab-btn" data-tab="merge">Merge Streaming</button>
-      <button class="tab-btn" data-tab="colab">Colab Sync</button>
-      <button class="tab-btn" data-tab="pairing">Vincular Web</button>
-      <button class="tab-btn" data-tab="keys">API Keys</button>
-    </nav>
-  </header>
 
-  <main>
-    <section id="tab-chat" class="panel active">
-      <div class="row">
-        <div class="col">
-          <label>Modelo activo</label>
-          <select id="chatModel"></select>
-        </div>
-        <div class="col">
-          <label>Temperature</label>
+    <div class="nav-scroll">
+      <div>
+        <div class="nav-group-label">Principal</div>
+        <nav class="nav-list">
+          <button class="tab-btn active" type="button" data-tab="chat" data-title="Chat Local" data-sub="Inferencia directa e inspector X-Ray">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.8A1.3 1.3 0 0 1 3.8 2.5h8.4a1.3 1.3 0 0 1 1.3 1.3v6.4a1.3 1.3 0 0 1-1.3 1.3H6.5L3 14v-2.5h-.2a.3.3 0 0 1-.3-.3V3.8z"/></svg>
+            <span>Chat Local</span>
+          </button>
+          <button class="tab-btn" type="button" data-tab="copilot" data-title="Copiloto BYOK" data-sub="Asistente con herramientas y claves seguras">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2l1.6 3.7L13.5 7l-3.9 1.4L8 12.2 6.4 8.4 2.5 7l3.9-1.3L8 2z"/></svg>
+            <span>Copiloto BYOK</span>
+          </button>
+          <button class="tab-btn" type="button" data-tab="compare" data-title="Comparador A/B" data-sub="Comparación secuencial optimizada para poca RAM">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="5" height="10" rx="1"/><rect x="9" y="3" width="5" height="10" rx="1"/></svg>
+            <span>Comparador A/B</span>
+          </button>
+        </nav>
+      </div>
+
+      <div>
+        <div class="nav-group-label">Laboratorio</div>
+        <nav class="nav-list">
+          <button class="tab-btn" type="button" data-tab="models" data-title="Modelos y Hardware" data-sub="Inventario local y perfil de esta PC">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/><path d="M6.2 1.8v1.7M9.8 1.8v1.7M6.2 12.5v1.7M9.8 12.5v1.7M1.8 6.2h1.7M1.8 9.8h1.7M12.5 6.2h1.7M12.5 9.8h1.7"/></svg>
+            <span>Modelos y Hardware</span>
+          </button>
+          <button class="tab-btn" type="button" data-tab="merge" data-title="Merge BTM Streaming" data-sub="Fusión tensor-a-tensor con memmap2">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="4" r="1.7"/><circle cx="12" cy="4" r="1.7"/><circle cx="8" cy="12" r="1.7"/><path d="M4 5.7c0 2.5 4 2.5 4 4.6M12 5.7c0 2.5-4 2.5-4 4.6"/></svg>
+            <span>Merge BTM</span>
+          </button>
+          <button class="tab-btn" type="button" data-tab="colab" data-title="Entrenamiento Colab" data-sub="Curvas en vivo desde metrics.jsonl">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5h11M3.5 10l2.8-3 2.5 2 3.7-4.5"/></svg>
+            <span>Colab Sync</span>
+          </button>
+        </nav>
+      </div>
+
+      <div>
+        <div class="nav-group-label">Conexión</div>
+        <nav class="nav-list">
+          <button class="tab-btn" type="button" data-tab="pairing" data-title="Vincular Web" data-sub="Emparejamiento local de un solo uso">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.8 9.2l2.4-2.4M5.4 10.6l-1.3 1.3a2 2 0 1 1-2.8-2.8l1.3-1.3M10.6 5.4l1.3-1.3a2 2 0 1 1 2.8 2.8l-1.3 1.3"/></svg>
+            <span>Vincular Web</span>
+          </button>
+          <button class="tab-btn" type="button" data-tab="keys" data-title="API Keys locales" data-sub="Claves millm_sk_ guardadas con hash SHA-256">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="9.5" r="2.8"/><path d="M7.6 7.4L13 2M10.8 4.2l1.8 1.8"/></svg>
+            <span>API Keys</span>
+          </button>
+        </nav>
+      </div>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="engine-dot-row">
+        <span class="status-dot" id="healthDot"></span>
+        <span>Motor local activo</span>
+      </div>
+      <div class="status-line" id="healthLine">Conectando a 127.0.0.1...</div>
+      <div class="update-row">
+        <button class="secondary btn-sm" id="checkUpdateBtn" type="button">Buscar actualización</button>
+        <span class="status-line" id="updateStatus" aria-live="polite"></span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="workspace">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="topbar-title" id="topbarTitle">Chat Local</div>
+        <div class="topbar-sub" id="topbarSub">Inferencia directa e inspector X-Ray</div>
+      </div>
+      <div class="topbar-right" id="chatTopControls">
+        <select id="chatModel" aria-label="Modelo activo"></select>
+        <button class="secondary btn-sm" id="toggleParamsBtn" type="button">Parámetros</button>
+      </div>
+
+      <div class="params-popover" id="paramsPopover" aria-label="Parámetros de generación">
+        <div>
+          <label for="chatTemp">Temperature</label>
           <input id="chatTemp" type="number" step="0.05" min="0" max="1.5" value="0.45" />
         </div>
-        <div class="col">
-          <label>Max Tokens</label>
+        <div>
+          <label for="chatMaxTok">Max Tokens</label>
           <input id="chatMaxTok" type="number" step="16" min="16" max="1024" value="160" />
         </div>
-        <div class="col">
-          <label>API Key (si esta activa)</label>
-          <input id="apiKeyInput" type="password" placeholder="millm_sk_..." />
+        <div>
+          <label for="apiKeyInput">API Key local (opcional)</label>
+          <input id="apiKeyInput" type="password" placeholder="millm_sk_..." autocomplete="off" />
         </div>
       </div>
-      <div class="chat-log" id="chatLog"></div>
-      <div class="row">
-        <div class="col">
-          <textarea id="chatPrompt" rows="2" placeholder="Escribi en español (Enter para enviar)..."></textarea>
-        </div>
-      </div>
-      <div class="row">
-        <button class="primary" id="sendChatBtn">Enviar</button>
-        <button class="secondary" id="clearChatBtn">Limpiar chat</button>
-      </div>
-      <div id="xrayPanel"></div>
-    </section>
+    </header>
 
-    <section id="tab-copilot" class="panel">
-      <div class="card-box">
-        <div class="row" style="align-items:flex-end;">
-          <div class="col">
-            <label>Proveedor BYOK</label>
-            <select id="copilotProvider">
-              <option value="openai">OpenAI (compatible)</option>
-              <option value="gemini">Google Gemini</option>
-              <option value="deepseek">DeepSeek</option>
-              <option value="openrouter">OpenRouter</option>
-              <option value="ollama">Ollama / Local (:11434)</option>
-            </select>
+    <main class="main-body">
+      <!-- ==================== CHAT LOCAL ==================== -->
+      <section id="tab-chat" class="panel chat-panel active">
+        <div class="chat-stream-wrap" id="chatStreamWrap">
+          <div class="chat-empty" id="chatEmptyState">
+            <div class="chat-empty-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            </div>
+            <h2>Listo para chatear en local</h2>
+            <p>Escribí un mensaje abajo (Enter envía, Shift+Enter agrega línea). Podés revisar modelos y RAM en la barra izquierda.</p>
+            <div class="prompt-chips">
+              <button class="prompt-chip" type="button" data-quick-prompt="Explicame en pasos simples cómo funciona un modelo Transformer.">Cómo funciona un Transformer</button>
+              <button class="prompt-chip" type="button" data-quick-prompt="Escribí una función en Python que valide si una palabra es palíndromo.">Función Python palíndromo</button>
+              <button class="prompt-chip" type="button" data-quick-prompt="¿Qué cuantización GGUF me conviene en una PC con 4 GB de RAM?">Quant para 4 GB RAM</button>
+            </div>
           </div>
-          <div class="col">
-            <label>Modelo</label>
-            <input id="copilotModel" value="gpt-4o-mini" placeholder="gpt-4o-mini / gemini-2.5-flash" />
-          </div>
-          <div class="col">
-            <label>Base URL opcional (https:// o localhost)</label>
-            <input id="copilotBaseUrl" placeholder="Opcional (usa URL oficial por defecto)" />
+          <div class="chat-log" id="chatLog"></div>
+          <div id="xrayPanel"></div>
+        </div>
+        <div class="composer-wrap">
+          <div class="composer-inner">
+            <textarea id="chatPrompt" rows="1" placeholder="Escribí un mensaje... (Enter para enviar, Shift+Enter nueva línea)"></textarea>
+            <button class="primary" id="sendChatBtn" type="button">Enviar</button>
+            <button class="secondary" id="clearChatBtn" type="button">Limpiar</button>
           </div>
         </div>
-        <div class="row" style="align-items:flex-end;">
-          <div class="col">
-            <label>API Key (solo escritura — guardada en almacen seguro, nunca se muestra)</label>
-            <input id="copilotKeyInput" type="password" autocomplete="off" placeholder="Pega tu API key aqui..." />
+      </section>
+
+      <!-- ==================== COPILOTO BYOK ==================== -->
+      <section id="tab-copilot" class="panel chat-panel">
+        <div class="copilot-top-config">
+          <div class="copilot-top-inner">
+            <div class="row">
+              <div class="col">
+                <label>Proveedor BYOK</label>
+                <select id="copilotProvider">
+                  <option value="openai">OpenAI (compatible)</option>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="openrouter">OpenRouter</option>
+                  <option value="ollama">Ollama / Local (:11434)</option>
+                </select>
+              </div>
+              <div class="col">
+                <label>Modelo</label>
+                <input id="copilotModel" value="gpt-4o-mini" placeholder="gpt-4o-mini / gemini-2.5-flash" />
+              </div>
+              <div class="col">
+                <label>Base URL opcional</label>
+                <input id="copilotBaseUrl" placeholder="URL oficial por defecto" />
+              </div>
+            </div>
+            <div class="row">
+              <div class="col">
+                <label>API Key (almacenada de forma segura en Windows Credential Manager)</label>
+                <input id="copilotKeyInput" type="password" autocomplete="off" placeholder="Pegá tu API key acá..." />
+              </div>
+              <button class="primary" id="saveCopilotKeyBtn" type="button">Guardar key</button>
+              <button class="danger" id="deleteCopilotKeyBtn" type="button">Borrar</button>
+            </div>
+            <div class="status-line" id="copilotStatusLine">Cargando estado del Copiloto...</div>
+            <div class="pill-row" id="copilotToolsRow"></div>
           </div>
-          <div style="display:flex;gap:8px;">
-            <button class="primary" id="saveCopilotKeyBtn" type="button">Guardar key</button>
-            <button class="danger" id="deleteCopilotKeyBtn" type="button">Borrar key</button>
+        </div>
+
+        <div class="chat-stream-wrap">
+          <div class="confirm-box" id="copilotConfirmBox">
+            <strong id="confirmTitle">Acción pendiente de confirmación</strong>
+            <p id="confirmSummary" style="margin:6px 0;"></p>
+            <pre id="confirmArgs"></pre>
+            <div class="row" style="margin-top:8px;">
+              <button class="primary" id="confirmApproveBtn" type="button">Aprobar y ejecutar</button>
+              <button class="danger" id="confirmRejectBtn" type="button">Rechazar</button>
+            </div>
+          </div>
+          <div class="chat-log" id="copilotLog"></div>
+        </div>
+
+        <div class="composer-wrap">
+          <div class="composer-inner">
+            <textarea id="copilotPrompt" rows="1" placeholder="Ej: '¿Qué modelos tengo y cómo rinde mi PC?' (Enter envía)"></textarea>
+            <button class="primary" id="sendCopilotBtn" type="button">Enviar</button>
+            <button class="secondary" id="cancelCopilotBtn" type="button">Cancelar</button>
           </div>
         </div>
-        <div class="status-line" id="copilotStatusLine">Cargando estado del Copiloto...</div>
-        <div class="pill-row" id="copilotToolsRow"></div>
-      </div>
+      </section>
 
-      <div class="confirm-box" id="copilotConfirmBox">
-        <strong id="confirmTitle">Accion pendiente de confirmacion</strong>
-        <p id="confirmSummary" style="margin:6px 0;"></p>
-        <pre id="confirmArgs"></pre>
-        <div class="row" style="margin-top:8px;margin-bottom:0;">
-          <button class="primary" id="confirmApproveBtn" type="button">Aprobar y ejecutar</button>
-          <button class="danger" id="confirmRejectBtn" type="button">Rechazar</button>
+      <!-- ==================== COMPARADOR A/B ==================== -->
+      <section id="tab-compare" class="panel">
+        <div class="panel-inner">
+          <div class="card-box">
+            <p class="status-line" style="margin:0 0 12px;">Comparación secuencial (carga A → descarga → carga B) para no saturar PCs de 4 GB de RAM.</p>
+            <div class="row" style="margin-bottom:12px;">
+              <div class="col"><label>Modelo A</label><select id="cmpModelA"></select></div>
+              <div class="col"><label>Modelo B</label><select id="cmpModelB"></select></div>
+            </div>
+            <label>Prompt de prueba</label>
+            <textarea id="cmpPrompt" rows="2">Escribí una función en Python que devuelva el doble de un número.</textarea>
+            <div style="margin-top:12px;"><button class="primary" id="runCompareBtn" type="button">Comparar secuencialmente</button></div>
+          </div>
+          <div class="row" style="align-items:stretch;">
+            <div class="col card-box"><h4 id="cmpTitleA" style="margin:0 0 8px;">Modelo A</h4><pre id="cmpOutA">-</pre></div>
+            <div class="col card-box"><h4 id="cmpTitleB" style="margin:0 0 8px;">Modelo B</h4><pre id="cmpOutB">-</pre></div>
+          </div>
         </div>
-      </div>
+      </section>
 
-      <div class="chat-log" id="copilotLog"></div>
-      <div class="row">
-        <div class="col">
-          <textarea id="copilotPrompt" rows="2" placeholder="Ej: '¿Qué modelos tengo y cómo rinde mi PC?' o 'Prepará entrenamiento 300M en Colab'"></textarea>
+      <!-- ==================== MODELOS Y HARDWARE ==================== -->
+      <section id="tab-models" class="panel">
+        <div class="panel-inner">
+          <div class="card-box" id="hwBanner">Detectando RAM, CPU y perfil recomendado de esta PC...</div>
+          <div class="card-box">
+            <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <strong>Inventario local (.gguf / .safetensors)</strong>
+              <button class="secondary btn-sm" id="refreshModelsBtn" type="button">Actualizar</button>
+            </div>
+            <table>
+              <thead><tr><th>Archivo</th><th>Formato</th><th>Quant</th><th>Tamaño</th><th>RAM est.</th><th>4 GB PC</th></tr></thead>
+              <tbody id="modelsTable"></tbody>
+            </table>
+          </div>
         </div>
-      </div>
-      <div class="row">
-        <button class="primary" id="sendCopilotBtn" type="button">Enviar al Copiloto</button>
-        <button class="secondary" id="cancelCopilotBtn" type="button">Cancelar turno</button>
-      </div>
-    </section>
+      </section>
 
-    <section id="tab-compare" class="panel">
-      <p class="status-line">Comparacion secuencial (carga A -&gt; descarga -&gt; carga B) diseñada para PCs de 4 GB RAM.</p>
-      <div class="row">
-        <div class="col"><label>Modelo A</label><select id="cmpModelA"></select></div>
-        <div class="col"><label>Modelo B</label><select id="cmpModelB"></select></div>
-      </div>
-      <label>Prompt de prueba</label>
-      <textarea id="cmpPrompt" rows="2">Escribi una funcion en Python que devuelva el doble de un numero.</textarea>
-      <div style="margin-top:10px;"><button class="primary" id="runCompareBtn">Comparar secuencialmente</button></div>
-      <div class="row" style="margin-top:14px;">
-        <div class="col"><h4 id="cmpTitleA">Modelo A</h4><pre id="cmpOutA">-</pre></div>
-        <div class="col"><h4 id="cmpTitleB">Modelo B</h4><pre id="cmpOutB">-</pre></div>
-      </div>
-    </section>
-
-    <section id="tab-models" class="panel">
-      <div class="card-box" id="hwBanner">Detectando RAM, CPU y perfil recomendado de esta PC...</div>
-      <div class="row" style="justify-content:space-between;align-items:center;">
-        <strong>Inventario local (.gguf / .safetensors)</strong>
-        <button class="secondary" id="refreshModelsBtn">Actualizar</button>
-      </div>
-      <table>
-        <thead><tr><th>Archivo</th><th>Formato</th><th>Quant</th><th>Tamano</th><th>RAM est.</th><th>4 GB PC</th></tr></thead>
-        <tbody id="modelsTable"></tbody>
-      </table>
-    </section>
-
-    <section id="tab-merge" class="panel">
-      <p class="status-line">Fusion BTM en streaming tensor-por-tensor via memmap2 (&lt; 200 MB RAM pico).</p>
-      <div class="row">
-        <div class="col"><label>Base (.safetensors, para TA/TIES)</label><input id="mBase" placeholder="base.safetensors" /></div>
-        <div class="col"><label>Ramas (separadas por coma)</label><input id="mBranches" placeholder="chat.safetensors,code.safetensors" /></div>
-      </div>
-      <div class="row">
-        <div class="col">
-          <label>Metodo</label>
-          <select id="mMethod">
-            <option value="ties">TIES</option>
-            <option value="dare_ties">DARE-TIES</option>
-            <option value="task_arithmetic">Task Arithmetic</option>
-            <option value="slerp">SLERP (2 ramas)</option>
-            <option value="linear">Linear Soup</option>
-          </select>
+      <!-- ==================== MERGE BTM ==================== -->
+      <section id="tab-merge" class="panel">
+        <div class="panel-inner">
+          <div class="card-box">
+            <p class="status-line" style="margin:0 0 12px;">Fusión BTM en streaming tensor-por-tensor vía memmap2 (&lt; 200 MB RAM pico).</p>
+            <div class="row" style="margin-bottom:12px;">
+              <div class="col"><label>Base (.safetensors)</label><input id="mBase" placeholder="base.safetensors" /></div>
+              <div class="col"><label>Ramas (separadas por coma)</label><input id="mBranches" placeholder="chat.safetensors,code.safetensors" /></div>
+            </div>
+            <div class="row" style="margin-bottom:12px;">
+              <div class="col">
+                <label>Método</label>
+                <select id="mMethod">
+                  <option value="ties">TIES</option>
+                  <option value="dare_ties">DARE-TIES</option>
+                  <option value="task_arithmetic">Task Arithmetic</option>
+                  <option value="slerp">SLERP (2 ramas)</option>
+                  <option value="linear">Linear Soup</option>
+                </select>
+              </div>
+              <div class="col"><label>Salida</label><input id="mOut" value="merged_ties.safetensors" /></div>
+              <div class="col"><label>Density</label><input id="mDensity" type="number" step="0.05" value="0.5" /></div>
+            </div>
+            <button class="primary" id="runMergeBtn" type="button">Ejecutar merge streaming</button>
+          </div>
+          <pre id="mergeOut">Listo para fusionar.</pre>
         </div>
-        <div class="col"><label>Salida</label><input id="mOut" value="merged_ties.safetensors" /></div>
-        <div class="col"><label>Density</label><input id="mDensity" type="number" step="0.05" value="0.5" /></div>
-      </div>
-      <button class="primary" id="runMergeBtn">Ejecutar merge streaming</button>
-      <pre id="mergeOut" style="margin-top:12px;">Listo para fusionar.</pre>
-    </section>
+      </section>
 
-    <section id="tab-colab" class="panel">
-      <div class="row" style="justify-content:space-between;align-items:center;">
-        <strong>Colab Sync (metrics.jsonl)</strong>
-        <button class="secondary" id="refreshMetricsBtn">Recargar curvas</button>
-      </div>
-      <p class="status-line" id="metricsSummary">Esperando lectura de metrics.jsonl...</p>
-      <svg class="chart" id="lossChart" viewBox="0 0 800 210" preserveAspectRatio="none"></svg>
-    </section>
-
-    <section id="tab-pairing" class="panel">
-      <div class="card-box">
-        <strong>Vincular con MiLLM-Web (solo loopback, sin copiar API keys)</strong>
-        <p class="status-line">Genera un codigo de 6 digitos valido por 5 minutos para vincular <code>https://millm-studio-web.web.app</code> o tu sesion local con <code>millm.exe</code>. Las claves de proveedores LLM nunca salen de este ejecutable.</p>
-        <div class="row" style="margin-top:10px;">
-          <button class="primary" id="startPairingBtn" type="button">Generar codigo de 6 digitos</button>
+      <!-- ==================== COLAB SYNC ==================== -->
+      <section id="tab-colab" class="panel">
+        <div class="panel-inner">
+          <div class="card-box">
+            <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <strong>Colab Sync (metrics.jsonl)</strong>
+              <button class="secondary btn-sm" id="refreshMetricsBtn" type="button">Recargar curvas</button>
+            </div>
+            <p class="status-line" id="metricsSummary" style="margin:0 0 12px;">Esperando lectura de metrics.jsonl...</p>
+            <svg class="chart" id="lossChart" viewBox="0 0 800 210" preserveAspectRatio="none"></svg>
+          </div>
         </div>
-        <div class="pair-code" id="pairingCodeDisplay">------</div>
-        <div class="status-line" id="pairingExpiryLine">Todavia no hay un codigo activo.</div>
-      </div>
-      <div class="card-box">
-        <strong>Prueba local de canje (/api/pairing/claim)</strong>
-        <div class="row" style="margin-top:8px;align-items:flex-end;">
-          <div class="col"><label>Codigo de 6 digitos</label><input id="claimCodeInput" maxlength="6" placeholder="123456" /></div>
-          <div class="col"><label>Etiqueta del cliente</label><input id="claimLabelInput" value="MiLLM-Web" /></div>
-          <div><button class="secondary" id="claimPairingBtn" type="button">Canjear</button></div>
-        </div>
-        <pre id="pairingClaimOut">Sin canjes realizados.</pre>
-      </div>
-    </section>
+      </section>
 
-    <section id="tab-keys" class="panel">
-      <p class="status-line">Las claves locales (prefijo <code>millm_sk_</code>) se guardan unicamente como hash SHA-256.</p>
-      <div class="row">
-        <div class="col"><label>Etiqueta (ej. vscode)</label><input id="keyLabel" value="vscode" /></div>
-        <div class="col" style="display:flex;align-items:flex-end;"><button class="primary" id="createKeyBtn">Generar API Key</button></div>
-      </div>
-      <pre id="newKeyBanner" style="display:none;"></pre>
-      <table>
-        <thead><tr><th>ID</th><th>Etiqueta</th><th>Prefijo</th></tr></thead>
-        <tbody id="keysTable"></tbody>
-      </table>
-    </section>
-  </main>
+      <!-- ==================== VINCULAR WEB ==================== -->
+      <section id="tab-pairing" class="panel">
+        <div class="panel-inner">
+          <div class="card-box">
+            <strong>Vincular con MiLLM-Web (solo loopback, sin copiar API keys)</strong>
+            <p class="status-line" style="margin:6px 0 12px;">Generá un código de 6 dígitos válido por 5 minutos para vincular tu navegador con MiLLM Studio.</p>
+            <button class="primary" id="startPairingBtn" type="button">Generar código de 6 dígitos</button>
+            <div class="pair-code" id="pairingCodeDisplay">------</div>
+            <div class="status-line" id="pairingExpiryLine">Todavía no hay un código activo.</div>
+          </div>
+          <div class="card-box">
+            <strong>Prueba local de canje (/api/pairing/claim)</strong>
+            <div class="row" style="margin-top:10px;margin-bottom:10px;">
+              <div class="col"><label>Código de 6 dígitos</label><input id="claimCodeInput" maxlength="6" placeholder="123456" /></div>
+              <div class="col"><label>Etiqueta del cliente</label><input id="claimLabelInput" value="MiLLM-Web" /></div>
+              <button class="secondary" id="claimPairingBtn" type="button">Canjear</button>
+            </div>
+            <pre id="pairingClaimOut">Sin canjes realizados.</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== API KEYS ==================== -->
+      <section id="tab-keys" class="panel">
+        <div class="panel-inner">
+          <div class="card-box">
+            <p class="status-line" style="margin:0 0 12px;">Las claves locales (<code>millm_sk_...</code>) se guardan únicamente como hash SHA-256.</p>
+            <div class="row" style="margin-bottom:12px;">
+              <div class="col"><label>Etiqueta</label><input id="keyLabel" value="vscode" /></div>
+              <button class="primary" id="createKeyBtn" type="button">Generar API Key</button>
+            </div>
+            <pre id="newKeyBanner" style="display:none;margin-bottom:12px;"></pre>
+            <table>
+              <thead><tr><th>ID</th><th>Etiqueta</th><th>Prefijo</th></tr></thead>
+              <tbody id="keysTable"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
 
   <script>
     const historyMsgs = [];
+    const paramsPopover = document.getElementById('paramsPopover');
+    document.getElementById('toggleParamsBtn').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      paramsPopover.classList.toggle('open');
+    });
+    document.addEventListener('click', (ev) => {
+      if (!paramsPopover.contains(ev.target) && ev.target.id !== 'toggleParamsBtn') {
+        paramsPopover.classList.remove('open');
+      }
+    });
+
     document.querySelectorAll('.tab-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
         document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
         btn.classList.add('active');
         document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+        document.getElementById('topbarTitle').textContent = btn.dataset.title || btn.textContent.trim();
+        document.getElementById('topbarSub').textContent = btn.dataset.sub || '';
+        document.getElementById('chatTopControls').classList.toggle('hidden', btn.dataset.tab !== 'chat');
+        paramsPopover.classList.remove('open');
       });
     });
 
@@ -377,86 +944,112 @@
     function formatAssistantText(txt) {
       const m = txt.match(/<think>([\s\S]*?)<\/think>([\s\S]*)/i);
       if (!m) return '<p>' + escapeHtml(txt).replace(/\n/g, '<br>') + '</p>';
-      return '<details class="think" open><summary>Razonamiento &lt;think&gt;</summary><div>' +
+      return '<details class="think" open><summary>Razonamiento</summary><div>' +
         escapeHtml(m[1].trim()).replace(/\n/g, '<br>') + '</div></details>' +
         '<div>' + escapeHtml(m[2].trim()).replace(/\n/g, '<br>') + '</div>';
     }
 
     async function loadHealthAndModels() {
+      const dot = document.getElementById('healthDot');
       try {
         const h = await (await fetch('/health')).json();
-        document.getElementById('healthLine').textContent =
-          `v${h.version} | backend: ${h.backend} | auth: ${h.auth_enforced ? 'Bearer activo' : 'abierto (solo localhost)'}`;
+        dot.classList.remove('err');
+        document.getElementById('healthLine').textContent = `v${h.version} · ${h.backend}`;
       } catch (e) {
-        document.getElementById('healthLine').textContent = 'Error conectando con /health';
+        dot.classList.add('err');
+        document.getElementById('healthLine').textContent = 'Sin conexión con /health';
       }
-      const res = await (await fetch('/api/models', { headers: authOnlyHeaders() })).json();
-      const models = res.models || [];
-      const opts = models.length
-        ? models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${m.quantization})</option>`).join('')
-        : '<option value="millm-es-150m">millm-es-150m (preview)</option>';
-      ['chatModel', 'cmpModelA', 'cmpModelB'].forEach(id => document.getElementById(id).innerHTML = opts);
-      document.getElementById('modelsTable').innerHTML = models.length
-        ? models.map(m => `<tr>
-            <td>${escapeHtml(m.name)}</td><td>${m.format}</td><td>${m.quantization}</td>
-            <td>${m.size_mb} MB</td><td>${m.est_ram_mb_4gb} MB</td>
-            <td><span class="badge ${m.fits_4gb_pc ? 'ok' : 'warn'}">${escapeHtml(m.recommended_for_4gb)}</span></td>
-          </tr>`).join('')
-        : '<tr><td colspan="6">Sin archivos .gguf/.safetensors en models_dir.</td></tr>';
+      try {
+        const res = await (await fetch('/api/models', { headers: authOnlyHeaders() })).json();
+        const models = res.models || [];
+        const opts = models.length
+          ? models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${m.quantization})</option>`).join('')
+          : '<option value="millm-es-150m">Sin modelos .gguf (modo preview)</option>';
+        ['chatModel', 'cmpModelA', 'cmpModelB'].forEach(id => document.getElementById(id).innerHTML = opts);
+        document.getElementById('modelsTable').innerHTML = models.length
+          ? models.map(m => `<tr>
+              <td>${escapeHtml(m.name)}</td><td>${m.format}</td><td>${m.quantization}</td>
+              <td>${m.size_mb} MB</td><td>${m.est_ram_mb_4gb} MB</td>
+              <td><span class="badge ${m.fits_4gb_pc ? 'ok' : 'warn'}">${escapeHtml(m.recommended_for_4gb)}</span></td>
+            </tr>`).join('')
+          : '<tr><td colspan="6">Todavía no hay archivos .gguf o .safetensors en la carpeta de modelos.</td></tr>';
+      } catch (_) {}
       try {
         const hw = await (await fetch('/api/hardware', { headers: authOnlyHeaders() })).json();
-        const ramTxt = hw.total_ram_mb ? `${(hw.total_ram_mb / 1024).toFixed(1)} GB total (${((hw.avail_ram_mb || 0) / 1024).toFixed(1)} GB disp.)` : 'RAM no informada';
+        const ramTxt = hw.total_ram_mb ? `${(hw.total_ram_mb / 1024).toFixed(1)} GB RAM (${((hw.avail_ram_mb || 0) / 1024).toFixed(1)} GB disp.)` : 'RAM no informada';
         document.getElementById('hwBanner').innerHTML =
-          `<strong>Hardware detectado (${escapeHtml(hw.profile_tier)}):</strong> ${escapeHtml(hw.os)}/${escapeHtml(hw.arch)} · ${hw.cpu_cores} hilos · AVX2=${hw.avx2_supported ? 'Si' : 'No (modo portable)'} · ${escapeHtml(ramTxt)}<br>` +
-          `<span class="status-line">Binario ideal: ${escapeHtml(hw.recommended_binary)} · Contexto sugerido: ${hw.max_recommended_ctx} · Modelos: ${(hw.recommended_models || []).map(escapeHtml).join(' | ')}</span>`;
+          `<strong>Hardware detectado (${escapeHtml(hw.profile_tier)}):</strong> ${escapeHtml(hw.os)}/${escapeHtml(hw.arch)} · ${hw.cpu_cores} hilos · AVX2=${hw.avx2_supported ? 'Sí' : 'No (portable)'} · ${escapeHtml(ramTxt)}<br>` +
+          `<span class="status-line">Binario ideal: ${escapeHtml(hw.recommended_binary)} · Contexto sugerido: ${hw.max_recommended_ctx} · Recomendados: ${(hw.recommended_models || []).map(escapeHtml).join(' | ')}</span>`;
       } catch (e) {
         document.getElementById('hwBanner').textContent = 'No se pudo consultar /api/hardware.';
       }
     }
 
-    document.getElementById('sendChatBtn').addEventListener('click', async () => {
-      const prompt = document.getElementById('chatPrompt').value.trim();
+    async function sendChatMessage() {
+      const inp = document.getElementById('chatPrompt');
+      const prompt = inp.value.trim();
       if (!prompt) return;
-      document.getElementById('chatPrompt').value = '';
+      inp.value = '';
+      document.getElementById('chatEmptyState').classList.add('hidden');
       historyMsgs.push({ role: 'user', content: prompt });
       const log = document.getElementById('chatLog');
-      log.innerHTML += `<div class="msg user"><strong>Vos:</strong> ${escapeHtml(prompt)}</div>`;
-      const resp = await fetch('/v1/chat/completions', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({
-          model: document.getElementById('chatModel').value,
-          messages: historyMsgs,
-          temperature: parseFloat(document.getElementById('chatTemp').value || '0.45'),
-          max_tokens: parseInt(document.getElementById('chatMaxTok').value || '160', 10),
-          include_xray: true,
-          stream: false
-        })
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        log.innerHTML += `<div class="msg assistant">Error ${resp.status}: ${escapeHtml(JSON.stringify(data))}</div>`;
-        return;
+      const wrap = document.getElementById('chatStreamWrap');
+      log.innerHTML += `<div class="msg user"><strong>Vos</strong><p>${escapeHtml(prompt).replace(/\n/g, '<br>')}</p></div>`;
+      wrap.scrollTop = wrap.scrollHeight;
+      try {
+        const resp = await fetch('/v1/chat/completions', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({
+            model: document.getElementById('chatModel').value,
+            messages: historyMsgs,
+            temperature: parseFloat(document.getElementById('chatTemp').value || '0.45'),
+            max_tokens: parseInt(document.getElementById('chatMaxTok').value || '160', 10),
+            include_xray: true,
+            stream: false
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          log.innerHTML += `<div class="msg assistant"><strong>Error ${resp.status}</strong><p>${escapeHtml(JSON.stringify(data))}</p></div>`;
+        } else {
+          const reply = data.choices[0].message.content;
+          historyMsgs.push({ role: 'assistant', content: reply });
+          log.innerHTML += `<div class="msg assistant"><strong>MiLLM</strong>${formatAssistantText(reply)}</div>`;
+          const xray = (data.millm_meta && data.millm_meta.xray) || [];
+          if (xray.length) {
+            document.getElementById('xrayPanel').innerHTML = '<h4>X-Ray Inspector</h4><div class="xray-wrap">' +
+              xray.map(t => {
+                const hue = Math.max(0, Math.min(120, Math.round(120 - t.entropy * 70)));
+                const title = `p=${t.prob} | H=${t.entropy} | top=${t.top_k.map(x => x.token + ':' + x.prob).join(', ')}`;
+                return `<span class="xray-tok" style="background:hsla(${hue},65%,40%,0.25)" title="${escapeHtml(title)}">${escapeHtml(t.token)}</span>`;
+              }).join('') + '</div>';
+          }
+        }
+      } catch (err) {
+        log.innerHTML += `<div class="msg assistant"><strong>Error de red</strong><p>${escapeHtml(String(err))}</p></div>`;
       }
-      const reply = data.choices[0].message.content;
-      historyMsgs.push({ role: 'assistant', content: reply });
-      log.innerHTML += `<div class="msg assistant"><strong>MiLLM:</strong> ${formatAssistantText(reply)}</div>`;
-      log.scrollTop = log.scrollHeight;
-      const xray = (data.millm_meta && data.millm_meta.xray) || [];
-      if (xray.length) {
-        document.getElementById('xrayPanel').innerHTML = '<h4>X-Ray Inspector (entropia por token)</h4><div class="xray-wrap">' +
-          xray.map(t => {
-            const hue = Math.max(0, Math.min(120, Math.round(120 - t.entropy * 70)));
-            const title = `p=${t.prob} | H=${t.entropy} | top=${t.top_k.map(x => x.token + ':' + x.prob).join(', ')}`;
-            return `<span class="xray-tok" style="background:hsla(${hue},65%,40%,0.25)" title="${escapeHtml(title)}">${escapeHtml(t.token)}</span>`;
-          }).join('') + '</div>';
+      wrap.scrollTop = wrap.scrollHeight;
+    }
+
+    document.getElementById('sendChatBtn').addEventListener('click', sendChatMessage);
+    document.getElementById('chatPrompt').addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.shiftKey) {
+        ev.preventDefault();
+        sendChatMessage();
       }
     });
-
+    document.querySelectorAll('[data-quick-prompt]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.getElementById('chatPrompt').value = btn.dataset.quickPrompt;
+        sendChatMessage();
+      });
+    });
     document.getElementById('clearChatBtn').addEventListener('click', () => {
       historyMsgs.length = 0;
       document.getElementById('chatLog').innerHTML = '';
       document.getElementById('xrayPanel').innerHTML = '';
+      document.getElementById('chatEmptyState').classList.remove('hidden');
     });
 
     document.getElementById('runCompareBtn').addEventListener('click', async () => {
@@ -492,31 +1085,35 @@
     });
 
     async function loadMetrics() {
-      const m = await (await fetch('/api/colab-metrics', { headers: authOnlyHeaders() })).json();
-      const pts = m.train_points || [];
-      document.getElementById('metricsSummary').textContent =
-        `Archivo: ${m.source_path} | ultimo paso: ${m.latest_step} | ultima loss: ${m.latest_loss ?? '-'} | mejor val_bpb: ${m.best_val_bpb ?? '-'}`;
-      const svg = document.getElementById('lossChart');
-      if (pts.length < 2) {
-        svg.innerHTML = '<text x="20" y="105" fill="#8ea0bd">Sin suficientes puntos en metrics.jsonl todavia.</text>';
-        return;
-      }
-      const losses = pts.map(p => p.loss || 0);
-      const minL = Math.min(...losses);
-      const maxL = Math.max(...losses, minL + 0.01);
-      const poly = pts.map((p, idx) => {
-        const x = 20 + (idx / (pts.length - 1)) * 760;
-        const y = 190 - (((p.loss || 0) - minL) / (maxL - minL)) * 165;
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      }).join(' ');
-      svg.innerHTML = `<polyline fill="none" stroke="#38bdf8" stroke-width="2.5" points="${poly}" />`;
+      try {
+        const m = await (await fetch('/api/colab-metrics', { headers: authOnlyHeaders() })).json();
+        const pts = m.train_points || [];
+        document.getElementById('metricsSummary').textContent =
+          `Archivo: ${m.source_path} | último paso: ${m.latest_step} | última loss: ${m.latest_loss ?? '-'} | mejor val_bpb: ${m.best_val_bpb ?? '-'}`;
+        const svg = document.getElementById('lossChart');
+        if (pts.length < 2) {
+          svg.innerHTML = '<text x="24" y="110" fill="#7f8fa8">Sin suficientes puntos en metrics.jsonl todavía.</text>';
+          return;
+        }
+        const losses = pts.map(p => p.loss || 0);
+        const minL = Math.min(...losses);
+        const maxL = Math.max(...losses, minL + 0.01);
+        const poly = pts.map((p, idx) => {
+          const x = 20 + (idx / (pts.length - 1)) * 760;
+          const y = 190 - (((p.loss || 0) - minL) / (maxL - minL)) * 165;
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        }).join(' ');
+        svg.innerHTML = `<polyline fill="none" stroke="#38bdf8" stroke-width="2.5" points="${poly}" />`;
+      } catch (_) {}
     }
 
     async function loadKeys() {
-      const k = await (await fetch('/api/keys', { headers: authOnlyHeaders() })).json();
-      document.getElementById('keysTable').innerHTML = (k.keys || []).map(x =>
-        `<tr><td>${escapeHtml(x.id)}</td><td>${escapeHtml(x.label)}</td><td><code>${escapeHtml(x.prefix)}...</code></td></tr>`
-      ).join('') || '<tr><td colspan="3">Sin API keys creadas todavia.</td></tr>';
+      try {
+        const k = await (await fetch('/api/keys', { headers: authOnlyHeaders() })).json();
+        document.getElementById('keysTable').innerHTML = (k.keys || []).map(x =>
+          `<tr><td>${escapeHtml(x.id)}</td><td>${escapeHtml(x.label)}</td><td><code>${escapeHtml(x.prefix)}...</code></td></tr>`
+        ).join('') || '<tr><td colspan="3">Sin API keys creadas todavía.</td></tr>';
+      } catch (_) {}
     }
 
     document.getElementById('createKeyBtn').addEventListener('click', async () => {
@@ -527,7 +1124,7 @@
       })).json();
       const b = document.getElementById('newKeyBanner');
       b.style.display = 'block';
-      b.textContent = `Copia ahora (no se vuelve a mostrar):\n${r.plaintext_once}`;
+      b.textContent = `Copiá ahora (no se vuelve a mostrar):\n${r.plaintext_once}`;
       loadKeys();
     });
 
@@ -535,25 +1132,21 @@
       const btn = document.getElementById('checkUpdateBtn');
       const out = document.getElementById('updateStatus');
       btn.disabled = true;
-      out.textContent = 'Consultando GitHub Releases...';
+      out.textContent = 'Consultando...';
       try {
         const resp = await fetch('/api/update-check', { headers: authOnlyHeaders() });
         const data = await resp.json();
-        if (!resp.ok) {
-          throw new Error((data.error && data.error.message) || ('HTTP ' + resp.status));
-        }
+        if (!resp.ok) throw new Error((data.error && data.error.message) || ('HTTP ' + resp.status));
         if (data.update_available) {
           const link = data.release_url
-            ? ` — <a href="${escapeHtml(data.release_url)}" target="_blank" rel="noopener noreferrer">Ver release</a>`
+            ? ` — <a href="${escapeHtml(data.release_url)}" target="_blank" rel="noopener noreferrer">Ver</a>`
             : '';
-          out.innerHTML = `Nueva versión <strong>${escapeHtml(data.latest_tag || data.latest_version)}</strong> disponible (tenés v${escapeHtml(data.current_version)})${link}`;
-        } else if (data.status === 'no_releases') {
-          out.textContent = `Todavía no hay releases publicados (v${data.current_version}).`;
+          out.innerHTML = `Nueva <strong>${escapeHtml(data.latest_tag || data.latest_version)}</strong>${link}`;
         } else {
-          out.textContent = `Estás al día (v${data.current_version}).`;
+          out.textContent = `Al día (v${data.current_version})`;
         }
       } catch (e) {
-        out.textContent = 'No se pudo consultar: ' + (e && e.message ? e.message : 'error de red');
+        out.textContent = 'Error de red';
       } finally {
         btn.disabled = false;
       }
@@ -570,8 +1163,7 @@
     let pairingTimer = null;
 
     document.getElementById('copilotProvider').addEventListener('change', (ev) => {
-      const p = ev.target.value;
-      document.getElementById('copilotModel').value = DEFAULT_MODELS[p] || 'gpt-4o-mini';
+      document.getElementById('copilotModel').value = DEFAULT_MODELS[ev.target.value] || 'gpt-4o-mini';
     });
 
     async function loadCopilotStatus() {
@@ -580,11 +1172,11 @@
         const cfgList = (st.configured_providers || []).join(', ') || 'ninguno';
         const b = st.budget || {};
         document.getElementById('copilotStatusLine').textContent =
-          `Proveedor activo: ${st.active_provider} (${st.active_model}) | Clave configurada: ${st.configured ? 'SI' : 'NO'} | Proveedores con key: ${cfgList} | Presupuesto: ${b.used_total_tokens || 0}/${b.max_total_tokens || 120000} toks ($${(b.used_cost_usd || 0).toFixed(4)} / $${(b.max_cost_usd || 1).toFixed(2)})`;
+          `Activo: ${st.active_provider} (${st.active_model}) · Key: ${st.configured ? 'SI' : 'NO'} · Configurados: ${cfgList} · ${b.used_total_tokens || 0}/${b.max_total_tokens || 120000} toks`;
         document.getElementById('copilotToolsRow').innerHTML = (st.tools || []).map(t =>
-          `<span class="pill ${t.risk_level === 'green' ? 'green' : 'yellow'}" title="${escapeHtml(t.description)}">${t.risk_level === 'green' ? '🟢' : '🟡'} ${escapeHtml(t.name)}</span>`
+          `<span class="pill ${t.risk_level === 'green' ? 'green' : 'yellow'}" title="${escapeHtml(t.description)}">${escapeHtml(t.name)}</span>`
         ).join('');
-      } catch (e) {
+      } catch (_) {
         document.getElementById('copilotStatusLine').textContent = 'No se pudo cargar /api/copilot/status.';
       }
     }
@@ -599,45 +1191,28 @@
       const resp = await fetch('/api/copilot/secrets', {
         method: 'POST',
         headers: authHeaders(),
-        body: JSON.stringify({
-          provider,
-          api_key: apiKey,
-          model: model || null,
-          base_url: baseUrl || null,
-          set_active: true
-        })
+        body: JSON.stringify({ provider, api_key: apiKey, model: model || null, base_url: baseUrl || null, set_active: true })
       });
       const data = await resp.json();
       const log = document.getElementById('copilotLog');
-      if (!resp.ok) {
-        log.innerHTML += `<div class="msg assistant">Error guardando clave: ${escapeHtml((data.error && data.error.message) || resp.status)}</div>`;
-      } else {
-        log.innerHTML += `<div class="msg assistant">Clave guardada para <strong>${escapeHtml(data.provider)}</strong> (configured=true; nunca se muestra).</div>`;
-      }
+      log.innerHTML += resp.ok
+        ? `<div class="msg assistant"><strong>Sistema</strong><p>Clave guardada para ${escapeHtml(data.provider)}.</p></div>`
+        : `<div class="msg assistant"><strong>Error</strong><p>${escapeHtml((data.error && data.error.message) || resp.status)}</p></div>`;
       loadCopilotStatus();
     });
 
     document.getElementById('deleteCopilotKeyBtn').addEventListener('click', async () => {
       const provider = document.getElementById('copilotProvider').value;
-      const resp = await fetch('/api/copilot/secrets/' + encodeURIComponent(provider), {
-        method: 'DELETE',
-        headers: authOnlyHeaders()
-      });
-      const data = await resp.json();
-      const log = document.getElementById('copilotLog');
-      log.innerHTML += `<div class="msg assistant">Clave borrada para <strong>${escapeHtml(data.provider || provider)}</strong>.</div>`;
+      await fetch('/api/copilot/secrets/' + encodeURIComponent(provider), { method: 'DELETE', headers: authOnlyHeaders() });
+      document.getElementById('copilotLog').innerHTML += `<div class="msg assistant"><strong>Sistema</strong><p>Clave borrada para ${escapeHtml(provider)}.</p></div>`;
       loadCopilotStatus();
     });
 
     function showPendingConfirmation(pending) {
       const box = document.getElementById('copilotConfirmBox');
-      if (!pending) {
-        activeConfirmToken = null;
-        box.style.display = 'none';
-        return;
-      }
+      if (!pending) { activeConfirmToken = null; box.style.display = 'none'; return; }
       activeConfirmToken = pending.token;
-      document.getElementById('confirmTitle').textContent = `🟡 Confirmar accion: ${pending.tool_name}`;
+      document.getElementById('confirmTitle').textContent = `Confirmar acción: ${pending.tool_name}`;
       document.getElementById('confirmSummary').textContent = pending.summary;
       document.getElementById('confirmArgs').textContent = JSON.stringify(pending.arguments || {}, null, 2);
       box.style.display = 'block';
@@ -654,26 +1229,22 @@
       });
       const data = await resp.json();
       const log = document.getElementById('copilotLog');
-      if (!resp.ok) {
-        log.innerHTML += `<div class="msg assistant">Confirmacion fallo: ${escapeHtml((data.error && data.error.message) || resp.status)}</div>`;
-      } else if (data.approved) {
-        log.innerHTML += `<div class="msg assistant"><strong>Accion ejecutada (${escapeHtml(data.tool)}):</strong><pre>${escapeHtml(JSON.stringify(data.result, null, 2))}</pre></div>`;
-      } else {
-        log.innerHTML += `<div class="msg assistant">Accion rechazada: ${escapeHtml(data.summary)}</div>`;
-      }
-      log.scrollTop = log.scrollHeight;
+      if (!resp.ok) log.innerHTML += `<div class="msg assistant"><strong>Error</strong><p>${escapeHtml((data.error && data.error.message) || resp.status)}</p></div>`;
+      else if (data.approved) log.innerHTML += `<div class="msg assistant"><strong>Acción (${escapeHtml(data.tool)})</strong><pre>${escapeHtml(JSON.stringify(data.result, null, 2))}</pre></div>`;
+      else log.innerHTML += `<div class="msg assistant"><strong>Rechazado</strong><p>${escapeHtml(data.summary)}</p></div>`;
       loadCopilotStatus();
     }
 
     document.getElementById('confirmApproveBtn').addEventListener('click', () => handleConfirmation(true));
     document.getElementById('confirmRejectBtn').addEventListener('click', () => handleConfirmation(false));
 
-    document.getElementById('sendCopilotBtn').addEventListener('click', async () => {
-      const msg = document.getElementById('copilotPrompt').value.trim();
+    async function sendCopilotMessage() {
+      const inp = document.getElementById('copilotPrompt');
+      const msg = inp.value.trim();
       if (!msg) return;
-      document.getElementById('copilotPrompt').value = '';
+      inp.value = '';
       const log = document.getElementById('copilotLog');
-      log.innerHTML += `<div class="msg user"><strong>Vos:</strong> ${escapeHtml(msg)}</div>`;
+      log.innerHTML += `<div class="msg user"><strong>Vos</strong><p>${escapeHtml(msg).replace(/\n/g, '<br>')}</p></div>`;
       const resp = await fetch('/api/copilot/chat', {
         method: 'POST',
         headers: authHeaders(),
@@ -685,17 +1256,23 @@
       });
       const data = await resp.json();
       if (!resp.ok) {
-        log.innerHTML += `<div class="msg assistant">Error: ${escapeHtml((data.error && data.error.message) || JSON.stringify(data))}</div>`;
+        log.innerHTML += `<div class="msg assistant"><strong>Error</strong><p>${escapeHtml((data.error && data.error.message) || JSON.stringify(data))}</p></div>`;
       } else {
         const toolsMeta = (data.tool_events || []).map(ev => `${ev.tool} (${ev.status})`).join(', ');
-        const metaLine = toolsMeta ? `<div class="status-line">Herramientas: ${escapeHtml(toolsMeta)}</div>` : '';
-        log.innerHTML += `<div class="msg assistant"><strong>Copiloto:</strong> ${metaLine}<div>${escapeHtml(data.reply).replace(/\n/g, '<br>')}</div></div>`;
+        const metaLine = toolsMeta ? `<div class="status-line" style="margin-bottom:6px;">Herramientas: ${escapeHtml(toolsMeta)}</div>` : '';
+        log.innerHTML += `<div class="msg assistant"><strong>Copiloto</strong>${metaLine}<p>${escapeHtml(data.reply).replace(/\n/g, '<br>')}</p></div>`;
         showPendingConfirmation(data.pending_confirmation || null);
       }
-      log.scrollTop = log.scrollHeight;
       loadCopilotStatus();
-    });
+    }
 
+    document.getElementById('sendCopilotBtn').addEventListener('click', sendCopilotMessage);
+    document.getElementById('copilotPrompt').addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.shiftKey) {
+        ev.preventDefault();
+        sendCopilotMessage();
+      }
+    });
     document.getElementById('cancelCopilotBtn').addEventListener('click', async () => {
       await fetch('/api/copilot/cancel', { method: 'POST', headers: authOnlyHeaders() });
     });
@@ -709,12 +1286,10 @@
       const tick = () => {
         const el = document.getElementById('pairingExpiryLine');
         if (left <= 0) {
-          el.textContent = 'Codigo expirado. Genera uno nuevo.';
+          el.textContent = 'Código expirado. Generá uno nuevo.';
           clearInterval(pairingTimer);
         } else {
-          const mm = Math.floor(left / 60);
-          const ss = String(left % 60).padStart(2, '0');
-          el.textContent = `Expira en ${mm}:${ss} (un solo uso, solo loopback).`;
+          el.textContent = `Expira en ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} (solo loopback).`;
           left -= 1;
         }
       };
@@ -731,8 +1306,7 @@
           client_label: document.getElementById('claimLabelInput').value.trim() || 'MiLLM-Web'
         })
       });
-      const data = await resp.json();
-      document.getElementById('pairingClaimOut').textContent = JSON.stringify(data, null, 2);
+      document.getElementById('pairingClaimOut').textContent = JSON.stringify(await resp.json(), null, 2);
     });
 
     document.getElementById('refreshModelsBtn').addEventListener('click', loadHealthAndModels);

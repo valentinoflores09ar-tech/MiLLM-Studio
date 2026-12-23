@@ -1143,5 +1143,30 @@ pub async fn serve_http(addr: &str, state: AppState) -> Result<(), std::io::Erro
     .await
 }
 
+/// Bindea en `127.0.0.1:<preferred_port>` (o puerto libre `:0` si está ocupado)
+/// y lanza el servidor HTTP en segundo plano para la ventana de escritorio nativa.
+pub async fn bind_and_serve_local(
+    preferred_port: u16,
+    state: AppState,
+) -> Result<(SocketAddr, tokio::task::JoinHandle<Result<(), std::io::Error>>), std::io::Error> {
+    let listener = match tokio::net::TcpListener::bind(("127.0.0.1", preferred_port)).await {
+        Ok(l) => l,
+        Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+            tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?
+        }
+        Err(err) => return Err(err),
+    };
+    let local_addr = listener.local_addr()?;
+    tracing::info!("MiLLM-Studio desktop escuchando en http://{local_addr}");
+    let handle = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            build_router(state).into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+    });
+    Ok((local_addr, handle))
+}
+
 // Re-export ColabSyncSummary for external callers
 pub type MetricsPayload = ColabSyncSummary;

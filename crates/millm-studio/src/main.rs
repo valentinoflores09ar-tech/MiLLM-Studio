@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -8,21 +10,33 @@ use millm_studio_core::merger::{merge_safetensors_streaming, MergeConfig, MergeM
 use millm_studio_core::models::{scan_models_dir, sha256_file_hex};
 use millm_studio_core::native_engine::{format_chat_prompt, NativeModel};
 use millm_studio_core::sampler::SamplingParams;
-use millm_studio_core::server::{serve_http, AppState};
+use millm_studio_core::server::{bind_and_serve_local, serve_http, AppState};
+use tao::dpi::LogicalSize;
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoop};
+use tao::window::WindowBuilder;
+use wry::{WebContext, WebViewBuilder};
 
 #[derive(Parser, Debug)]
 #[command(
     name = "millm",
     version,
-    about = "MiLLM-Studio v2.0 (Rust): API OpenAI, Web UI embebida y BTM Streaming Merger"
+    about = "MiLLM-Studio v2.0 (Rust): App de escritorio nativa, API OpenAI y BTM Streaming Merger"
 )]
 struct Cli {
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(Subcommand, Debug)]
 enum Commands {
+    /// Abre la ventana nativa de escritorio (modo predeterminado al hacer doble clic)
+    Desktop {
+        #[arg(long)]
+        models_dir: Option<PathBuf>,
+        #[arg(long, default_value_t = 7860)]
+        port: u16,
+    },
     /// Inicia el servidor HTTP OpenAI-compatible y la Web UI embebida (default 127.0.0.1:7860)
     Serve {
         #[arg(long, default_value = "./modelos")]
@@ -104,8 +118,121 @@ enum Commands {
     },
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[cfg(windows)]
+fn attach_parent_console_if_cli() {
+    if std::env::args_os().len() > 1 {
+        extern "system" {
+            fn AttachConsole(dw_process_id: u32) -> i32;
+        }
+        const ATTACH_PARENT_PROCESS: u32 = 0xFFFF_FFFF;
+        // SAFETY: AttachConsole takes a constant sentinel DWORD and is safe to invoke once at startup.
+        unsafe {
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
+fn resolve_desktop_data_dir() -> PathBuf {
+    if let Some(dirs) = directories::ProjectDirs::from("dev", "MiLLM", "MiLLM-Studio") {
+        return dirs.data_local_dir().to_path_buf();
+    }
+    PathBuf::from(".millm-studio-data")
+}
+
+fn has_local_models(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir)
+        .ok()
+        .map(|entries| {
+            entries.flatten().any(|e| {
+                e.path()
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|ext| matches!(ext.to_ascii_lowercase().as_str(), "gguf" | "safetensors"))
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn run_desktop(models_dir_opt: Option<PathBuf>, preferred_port: u16) -> Result<(), Box<dyn std::error::Error>> {
+    let data_dir = resolve_desktop_data_dir();
+    std::fs::create_dir_all(&data_dir)?;
+
+    let local_models = PathBuf::from("./modelos");
+    let models_dir = if let Some(explicit) = models_dir_opt {
+        explicit
+    } else if has_local_models(&local_models) {
+        local_models
+    } else {
+        data_dir.join("modelos")
+    };
+    std::fs::create_dir_all(&models_dir)?;
+
+    let metrics_path = data_dir.join("out").join("metrics.jsonl");
+    let keys_path = data_dir.join(".millm_keys.json");
+    let webview_dir = data_dir.join("webview");
+
+    let backend: Arc<dyn InferenceBackend> = Arc::new(AutoBackend::new(false));
+    let state = AppState::new(models_dir, metrics_path, keys_path, false, false, backend)?;
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let (local_addr, server_handle) =
+        runtime.block_on(bind_and_serve_local(preferred_port, state))?;
+    let url = format!("http://{local_addr}");
+
+    let event_loop = EventLoop::new();
+    let window = WindowBuilder::new()
+        .with_title("MiLLM Studio")
+        .with_inner_size(LogicalSize::new(1280.0, 820.0))
+        .with_min_inner_size(LogicalSize::new(900.0, 600.0))
+        .build(&event_loop)?;
+
+    let mut web_ctx = WebContext::new(Some(webview_dir));
+    let builder = WebViewBuilder::new_with_web_context(&mut web_ctx)
+        .with_url(&url)
+        .with_background_color((11, 14, 20, 255))
+        .with_clipboard(true)
+        .with_devtools(cfg!(debug_assertions));
+
+    #[cfg(target_os = "linux")]
+    let webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        let vbox = window
+            .default_vbox()
+            .ok_or("la ventana GTK no expone default_vbox")?;
+        builder.build_gtk(vbox)?
+    };
+    #[cfg(not(target_os = "linux"))]
+    let webview = builder.build(&window)?;
+
+    let mut server_handle = Some(server_handle);
+    let mut runtime = Some(runtime);
+
+    event_loop.run(move |event, _, control_flow| {
+        let _ = (&window, &webview, &web_ctx);
+        *control_flow = ControlFlow::Wait;
+        if let Event::WindowEvent {
+            event: WindowEvent::CloseRequested,
+            ..
+        } = event
+        {
+            if let Some(handle) = server_handle.take() {
+                handle.abort();
+            }
+            drop(runtime.take());
+            *control_flow = ControlFlow::Exit;
+        }
+    });
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    attach_parent_console_if_cli();
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -114,7 +241,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let cli = Cli::parse();
-    match cli.command {
+    let command = match cli.command {
+        None => return run_desktop(None, 7860),
+        Some(Commands::Desktop { models_dir, port }) => return run_desktop(models_dir, port),
+        Some(cmd) => cmd,
+    };
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(run_cli(command))
+}
+
+async fn run_cli(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
+    match command {
+        Commands::Desktop { .. } => unreachable!("handled before Tokio runtime"),
         Commands::Serve {
             models_dir,
             metrics,

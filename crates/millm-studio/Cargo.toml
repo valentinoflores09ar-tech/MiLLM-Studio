@@ -1,6 +1,6 @@
 [package]
 name = "millm-studio"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 edition = "2021"
 build = "build.rs"
 license = "MIT"
@@ -19,6 +19,7 @@ async-stream = "0.3"
 axum = "0.7"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
+directories = "5"
 futures-core = "0.3"
 half = "2.4"
 memmap2 = "0.9"
@@ -32,11 +33,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 subtle = "2.6"
+tao = "0.30"
 thiserror = "1"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "signal", "sync", "rt-multi-thread"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+wry = "0.48"
 millm-tokenizer = { path = "../millm-tokenizer" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { version = "0.18", features = ["v3_24"] }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
