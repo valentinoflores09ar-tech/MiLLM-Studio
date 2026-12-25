@@ -8,8 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::http::{header, Method, Request, StatusCode};
-use axum::routing::post;
+use axum::http::{header, Method, Request, StatusCode, Uri};
 use axum::{Json, Router};
 use http_body_util::BodyExt;
 use millm_studio_core::engine::EchoTestBackend;
@@ -22,10 +21,9 @@ use tempfile::tempdir;
 use tower::ServiceExt;
 
 async fn spawn_mock_firebase_server() -> String {
-    let router = Router::new()
-        .route(
-            "/v1/accounts:signInWithPassword",
-            post(|Json(payload): Json<Value>| async move {
+    let router = Router::new().fallback(|uri: Uri, Json(payload): Json<Value>| async move {
+        match uri.path() {
+            "/v1/accounts:signInWithPassword" => {
                 let email = payload["email"].as_str().unwrap_or("");
                 let pass = payload["password"].as_str().unwrap_or("");
                 if pass == "wrongpass" {
@@ -46,11 +44,8 @@ async fn spawn_mock_firebase_server() -> String {
                         })),
                     )
                 }
-            }),
-        )
-        .route(
-            "/v1/accounts:lookup",
-            post(|Json(payload): Json<Value>| async move {
+            }
+            "/v1/accounts:lookup" => {
                 let tok = payload["idToken"].as_str().unwrap_or("");
                 if tok.starts_with("ey_google_valid_") {
                     (
@@ -69,8 +64,13 @@ async fn spawn_mock_firebase_server() -> String {
                         Json(json!({ "error": { "message": "INVALID_ID_TOKEN" } })),
                     )
                 }
-            }),
-        );
+            }
+            other => (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": { "message": format!("UNEXPECTED_PATH:{other}") } })),
+            ),
+        }
+    });
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
