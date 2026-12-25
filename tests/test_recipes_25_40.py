@@ -23,13 +23,13 @@ def _load_script_module(filename: str, mod_name: str):
 
 
 class TestExpandedTrainingScripts25To40(unittest.TestCase):
-    def test_exact_count_and_numbering_01_to_47(self):
+    def test_exact_count_and_numbering_01_to_50(self):
         scripts = sorted(
             os.path.basename(p) for p in glob.glob(os.path.join(SCRIPTS_DIR, "[0-9][0-9]_*.py"))
         )
-        self.assertEqual(len(scripts), 47, f"Se esperaban 47 recetas, encontradas: {scripts}")
+        self.assertEqual(len(scripts), 50, f"Se esperaban 50 recetas, encontradas: {scripts}")
         prefixes = [name[:2] for name in scripts]
-        self.assertEqual(prefixes, [f"{i:02d}" for i in range(1, 48)])
+        self.assertEqual(prefixes, [f"{i:02d}" for i in range(1, 51)])
 
     def test_recipe_26_curriculum_disjoint_heldout_and_dry_run_clean(self):
         script = os.path.join(SCRIPTS_DIR, "26_datos_curriculum_estrecho_es.py")

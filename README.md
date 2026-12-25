@@ -16,7 +16,7 @@
 4. [Estudio Nativo en Rust (`millm.exe` y `millm-tokenizer.exe`) y Sistema BYOK](#4-estudio-nativo-en-rust-millmexe-y-millm-tokenizerexe-y-sistema-byok)
 5. [Portal Web (`MiLLM-Web`) y Despliegue Público Gratuito](#5-portal-web-millm-web-y-despliegue-público-gratuito)
 6. [Resultados Medidos y Diagnóstico Honesto de Modelos](#6-resultados-medidos-y-diagnóstico-honesto-de-modelos)
-7. [Catálogo Completo de las 47 Recetas (`training_scripts/`)](#7-catálogo-completo-de-las-47-recetas-training_scripts)
+7. [Catálogo Completo de las 50 Recetas (`training_scripts/`)](#7-catálogo-completo-de-las-50-recetas-training_scripts)
 8. [Hoja de Ruta Completa (Fases 1 a 8, Horizonte DeepSeek y Plan de Retome)](#8-hoja-de-ruta-completa-fases-1-a-8-horizonte-deepseek-y-plan-de-retome)
 9. [Estructura del Proyecto, Archivo Histórico (`legacy/`) y Pruebas](#9-estructura-del-proyecto-archivo-histórico-legacy-y-pruebas)
 10. [Datasets y Licencias Verificadas](#10-datasets-y-licencias-verificadas)
@@ -273,9 +273,9 @@ En pruebas reales por terminal (`llama-cli.exe`), cuando una charla se alarga va
 
 ---
 
-## 7. Catálogo Completo de las 47 Recetas (`training_scripts/`)
+## 7. Catálogo Completo de las 50 Recetas (`training_scripts/`)
 
-Carpeta con **47 scripts numerados** (`01_…` a `47_…`) más `_common.py`. Cada script usa **solo stdlib** para validación (`--dry_run`), acepta argumentos extras de notebooks (`parse_known_args`) y ejecuta la CLI real (`python -m millm_studio ...`).
+Carpeta con **50 scripts numerados** (`01_…` a `50_…`) más `_common.py`. Cada script usa **solo stdlib** para validación (`--dry_run`), acepta argumentos extras de notebooks (`parse_known_args`) y ejecuta la CLI real (`python -m millm_studio ...`).
 
 ### Convenciones comunes
 
@@ -349,7 +349,7 @@ Carpeta con **47 scripts numerados** (`01_…` a `47_…`) más `_common.py`. Ca
 | 36 | `36_merge_ties_especialistas.py` | **TIES-Merging** (`--method ties --density 0.5`) con `knowledge` y `writing`. | `base` + ramas | `millm_final_ties_fp16.pt` | `>= 120M`: Colab / Rust *streaming* |
 | 37 | `37_merge_dare_ties_especialistas.py` | **DARE-TIES** (`--method dare_ties --density 0.5 --drop_rate 0.3 --seed 42`). | `base` + ramas | `millm_final_dare_ties_fp16.pt` | `>= 120M`: Colab / Rust *streaming* |
 
-### 7.6 Evaluación, Release y Pipelines Maestros (`16`, `23`, `38`–`40`, `46`–`47`)
+### 7.6 Evaluación, Release y Pipelines Maestros (`16`, `23`, `38`–`40`, `46`–`47`, `50`)
 
 | N° | Archivo | Qué hace / orquesta | Entrada / base | Salida | Costo / Notas |
 |----|---------|---------------------|----------------|--------|---------------|
@@ -360,14 +360,17 @@ Carpeta con **47 scripts numerados** (`01_…` a `47_…`) más `_common.py`. Ca
 | 40 | `40_pipeline_btm_5_ramas_completo.py` | **Orquestador maestro BTM 5 ramas** (`--preset 53m\|88m\|120m\|150m`, `--merge_method ties\|dare_ties`, `--stage ...`). | `millm_studio` + recetas `22`, `33` | Pipeline completo hasta Release Gate | Por etapas T4/L4/A100 |
 | 46 | `46_pipeline_250m_a100_es.py` | Pipeline **`250m`** (`246.982.016` params: `1024 / 19 / 16:4 / 2816`, vocab `32k`, `seq=2048`): `--stage data\|pretrain\|sft\|reason\|gguf` (o `all`), SFT `1` época y `metrics_out` en SFT/razonamiento. | `millm_studio` + `22_datos_razonamiento_es.py` | `millm_es_250m_reason_fp16.pt` + `.gguf` | Solo A100 40/80 GB |
 | 47 | `47_pipeline_300m_a100_es.py` | **Pipeline objetivo `MiLLM-ES v3 300M`** (`303.353.856` params: `1024 / 24 / 16:4 / 2816`, vocab `32k`, `seq=2048`): `--stage data\|pretrain\|cooldown\|sft\|dpo\|reason\|eval\|gguf\|all`, WSD cooldown + SFT `1` época + DPO anti-repetición + R1 + Release Gate 30 golden + `.safetensors` + GGUF `q8_0`/`q4_0` + `Modelfile`. | `millm_studio` + `22` + `33` | `millm_es_300m_v3_fp16.pt`, `.safetensors`, `-q8_0.gguf`, `-q4_0.gguf`, `Modelfile` | Solo A100 40/80 GB |
+| 50 | `50_pipeline_500m_a100_es.py` | **Pipeline insignia `MiLLM-ES v3 500M`** (`501.093.888` params: `1280 / 26 / 20:4 / 3584`, vocab `32k`, `seq=2048`): `--stage data\|pretrain\|cooldown\|sft\|dpo\|reason\|eval\|gguf\|all`, WSD cooldown + SFT `1` época + DPO anti-repetición + R1 + Release Gate 30 golden + `.safetensors` + GGUF `q8_0` (~`507 MB`) / `q4_0` (~`277 MB`) + `Modelfile`. | `millm_studio` + `22` + `33` | `millm_es_500m_v3_fp16.pt`, `.safetensors`, `-q8_0.gguf`, `-q4_0.gguf`, `Modelfile` | Solo A100 40/80 GB (Drive multi-sesión) |
 
-### 7.7 Data Factory y Datasets Propios Retroalimentados (`43`–`45`)
+### 7.7 Data Factory, Datasets Propios, Expansión y Abliteración MIT (`43`–`45`, `48`–`49`)
 
 | N° | Archivo | Qué hace / orquesta | Entrada / base | Salida | Costo / Notas |
 |----|---------|---------------------|----------------|--------|---------------|
 | 43 | `43_data_factory_es.py` | **Data Factory**: `millm_studio data-factory`, dedup exacto + MinHash/LSH (`5`-gramas, Jaccard ≈ `0.7`), filtro de naturalidad ES, sintéticos de Python verificados por `verify_python_solution` y multi-turno de seguimiento. | Autodetecta `sft_razonamiento_es_multiturno.jsonl`, `curriculum_estrecho_sft.jsonl` y `dpo_preferencias_es.jsonl` en `<work_dir>/data` (o `--input`, set semilla si no hay archivos). | `<out_dir>/sft_factory_es.jsonl`, `sft_factory_multiturn_es.jsonl`, `factory_report.json` | < 1 s CPU (Python puro); `--with_synthetic` agrega verificaciones aisladas |
 | 44 | `44_sft_1epoca_y_dpo_seguimiento.py` | **SFT de 1 época + DPO de seguimiento**: `sft --epochs 1` sobre el dataset curado y luego `dpo` con pares propios. | `<work_dir>/data/sft_chat.jsonl`, `tokenizer.json`, `out/millm_pretrain_fp16.pt`, `data/propios/dpo_propio_es.jsonl` (o `--dpo_data`/`--use_builtin`). | `out/millm_sft_fp16.pt`, `out/millm_dpo_fp16.pt`, `checkpoints/sft_resume.pt` | ~10–25 min SFT + ~5–15 min DPO (GPU L4/A100); local solo `--dry_run` |
 | 45 | `45_datasets_propios_retroalimentacion.py` | **Datasets propios curados**: `millm_studio feedback-datasets`, ingesta tolerante de Arena/SFT/DPO/messages/correcciones con prioridad humana > Arena > export > semilla y dedup por canal. | `--arena`, `--sft`, `--dpo`, `--messages`, `--corrections` (autodetecta en `<work_dir>/data` o usa set semilla determinista). | `<work_dir>/data/propios/`: `sft_propio_es.jsonl`, `dpo_propio_es.jsonl`, `code_propio_es.jsonl`, `feedback_report.json` | < 1 s CPU |
+| 48 | `48_expandir_y_especializar_modelo_es.py` | **Expansión de parámetros y especialización (`millm_studio expand`)**: *Block Expansion* estilo Llama-Pro (`o_proj=0`, `down_proj=0`, identidad exacta sin olvido) o *Sparse MoE Upcycling* sobre modelos `MiLLM` locales o Hugging Face (`Qwen`, `Llama`) + dataset semilla de dominio. | `--base_model` (local `.safetensors`/`.pt` o ID HF) o `--mode scratch` | `<out_dir>/expanded_model.safetensors`, `domain_seed_sft.jsonl`, `expansion_report.json` | < 3 s CPU (NumPy local) / 1–3 min GPU (Qwen +500M a +2B) |
+| 49 | `49_steering_abliteracion_es.py` | **Abliteración Direccional Multi-Rango (ARA) y Steering sin entrenar (`millm_studio steer`, 100 % MIT)**: proyección ortogonal `W' = W - alpha * U * U^T * W` sobre `o_proj` y `down_proj` con presets `abliterate`, `anti_slop`, `anti_sycophancy`, `concise` y control de divergencia KL. | `--ckpt` local (NumPy sin PyTorch) o `--hf_model` (PyTorch/GPU) | Checkpoint abliterado + `directions_<preset>.safetensors` (compatible con `millm.exe steer`) | 2–15 s CPU (MiLLM) / 30–90 s Colab GPU (Qwen/Llama) |
 
 ### Mapa y Orden Recomendado de Fusión (`1 → 47`)
 

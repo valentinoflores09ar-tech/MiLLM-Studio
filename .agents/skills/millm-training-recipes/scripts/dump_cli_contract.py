@@ -34,6 +34,8 @@ SUBCOMMANDS = [
     "grpo",
     "reason",
     "merge",
+    "expand",
+    "steer",
     "export-gguf",
     "export-safetensors",
     "eval",

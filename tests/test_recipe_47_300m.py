@@ -194,7 +194,7 @@ class TestColabNotebooks300mQRAndBuildAll(unittest.TestCase):
                 ast.parse("".join(cell["source"]), filename=cell["id"])
 
         by_id = {c["id"]: "".join(c["source"]) for c in nb["cells"]}
-        self.assertIn('["53m", "150m", "250m", "300m"]', by_id["sec5-config-code"])
+        self.assertIn('["53m", "150m", "250m", "300m", "500m"]', by_id["sec5-config-code"])
         self.assertIn("/content/mi_llm_300m", by_id["sec5-config-code"])
         self.assertIn("millm_es_300m_v3_fp16.pt", by_id["sec5-config-code"])
         for cid in (

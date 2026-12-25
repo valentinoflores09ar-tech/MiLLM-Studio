@@ -32,11 +32,22 @@ use crate::copilot::{
 use crate::engine::{
     run_split_compare_sequential, GenerateRequest, InferenceBackend, SplitCompareResult,
 };
+use crate::firebase_auth::{
+    EmailLoginRequest, EmailRegisterRequest, FirebaseAuthError, FirebaseAuthManager,
+    IdTokenLoginRequest,
+};
 use crate::merger::{merge_safetensors_streaming, MergeConfig, MergeMethod, OutDtype};
 use crate::models::{render_ollama_modelfile, scan_models_dir};
 use crate::pairing::{PairingClaimRequest, PairingError, PairingManager};
 use crate::runs::RunStore;
 use crate::secrets::{validate_provider_name, OsSecretStore, SecretError, SecretStore, SecretValue};
+use crate::steering::{
+    apply_directional_ablation_streaming, build_colab_steering_plan, list_steering_presets,
+    ColabSteeringPlanRequest, StreamingSteerConfig,
+};
+use crate::trainer_hub::{
+    build_trainer_overview, create_training_job, CreateTrainingJobRequest, TrainerHubError,
+};
 use crate::update_check::{check_for_update, GITHUB_LATEST_RELEASE_URL};
 
 #[derive(RustEmbed)]
@@ -60,6 +71,7 @@ pub struct AppState {
     pub runs: Arc<RunStore>,
     pub pairing: Arc<PairingManager>,
     pub compute: Arc<dyn ComputeBackend>,
+    pub firebase_auth: Arc<FirebaseAuthManager>,
 }
 
 impl AppState {
@@ -99,6 +111,7 @@ impl AppState {
             runs: Arc::new(RunStore::new(runs_dir)),
             pairing: Arc::new(PairingManager::new()),
             compute: Arc::new(ColabHandoffBackend::new()),
+            firebase_auth: Arc::new(FirebaseAuthManager::new()),
         })
     }
 
@@ -131,6 +144,12 @@ impl AppState {
         let runs_dir = work_dir.join("runs");
         self.work_dir = work_dir;
         self.runs = Arc::new(RunStore::new(runs_dir));
+        self
+    }
+
+    /// Sobrescribe el gestor Firebase Auth (para tests offline con servidor mock).
+    pub fn with_firebase_auth(mut self, firebase_auth: Arc<FirebaseAuthManager>) -> Self {
+        self.firebase_auth = firebase_auth;
         self
     }
 
@@ -333,6 +352,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/modelfile", post(api_modelfile_handler))
         .route("/api/merge", post(api_merge_handler))
         .route("/api/compare", post(api_compare_handler))
+        .route("/api/steer/presets", get(api_steer_presets_handler))
+        .route("/api/steer/plan", post(api_steer_plan_handler))
+        .route("/api/steer/streaming", post(api_steer_streaming_handler))
         .route("/v1/models", get(v1_models_handler))
         .route("/v1/chat/completions", post(v1_chat_completions_handler))
         .route_layer(middleware::from_fn_with_state(
@@ -345,6 +367,21 @@ pub fn build_router(state: AppState) -> Router {
             "/api/keys",
             get(api_list_keys_handler).post(api_create_key_handler),
         )
+        .route("/api/models/open-dir", post(api_open_models_dir_handler))
+        .route("/api/auth/status", get(api_auth_status_handler))
+        .route("/api/auth/login-email", post(api_auth_login_email_handler))
+        .route(
+            "/api/auth/register-email",
+            post(api_auth_register_email_handler),
+        )
+        .route(
+            "/api/auth/browser-start",
+            post(api_auth_browser_start_handler),
+        )
+        .route("/api/auth/login-token", post(api_auth_login_token_handler))
+        .route("/api/auth/logout", post(api_auth_logout_handler))
+        .route("/api/train/overview", get(api_train_overview_handler))
+        .route("/api/train/create", post(api_train_create_handler))
         .route("/api/copilot/status", get(api_copilot_status_handler))
         .route("/api/copilot/chat", post(api_copilot_chat_handler))
         .route("/api/copilot/confirm", post(api_copilot_confirm_handler))
@@ -1076,7 +1113,13 @@ async fn api_copilot_set_secret_handler(
             return copilot_error_response(err);
         }
     }
-    let configured_providers = state.secrets.list_configured().unwrap_or_default();
+    let configured_providers: Vec<String> = state
+        .secrets
+        .list_configured()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p != "firebase_session")
+        .collect();
     Json(json!({
         "configured": true,
         "provider": norm,
@@ -1096,13 +1139,280 @@ async fn api_copilot_delete_secret_handler(
     if let Err(err) = state.secrets.delete_secret(&norm) {
         return copilot_error_response(CopilotError::Secret(err));
     }
-    let configured_providers = state.secrets.list_configured().unwrap_or_default();
+    let configured_providers: Vec<String> = state
+        .secrets
+        .list_configured()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p != "firebase_session")
+        .collect();
     Json(json!({
         "configured": false,
         "provider": norm,
         "configured_providers": configured_providers
     }))
     .into_response()
+}
+
+fn firebase_auth_error_response(err: FirebaseAuthError) -> Response {
+    let (status, code) = match err {
+        FirebaseAuthError::InvalidInput(_) => (StatusCode::BAD_REQUEST, "invalid_auth_input"),
+        FirebaseAuthError::Unauthorized(_) => (StatusCode::UNAUTHORIZED, "auth_required"),
+        FirebaseAuthError::Network(_) => (StatusCode::BAD_GATEWAY, "firebase_network_error"),
+        FirebaseAuthError::Storage(_) => (StatusCode::INTERNAL_SERVER_ERROR, "auth_storage_error"),
+    };
+    json_error(status, code, &err.to_string())
+}
+
+async fn api_open_models_dir_handler(State(state): State<AppState>) -> Response {
+    if let Err(e) = std::fs::create_dir_all(&state.models_dir) {
+        return json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "mkdir_failed",
+            &e.to_string(),
+        );
+    }
+    let canonical = std::fs::canonicalize(&state.models_dir)
+        .unwrap_or_else(|_| state.models_dir.clone());
+
+    #[cfg(windows)]
+    let launch_res = std::process::Command::new("explorer.exe")
+        .arg(&canonical)
+        .spawn();
+
+    #[cfg(target_os = "macos")]
+    let launch_res = std::process::Command::new("open").arg(&canonical).spawn();
+
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    let launch_res = std::process::Command::new("xdg-open")
+        .arg(&canonical)
+        .spawn();
+
+    match launch_res {
+        Ok(_) => Json(json!({
+            "opened": true,
+            "models_dir": canonical.display().to_string()
+        }))
+        .into_response(),
+        Err(e) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "open_dir_failed",
+            &format!("No se pudo abrir el explorador de archivos: {e}"),
+        ),
+    }
+}
+
+async fn api_auth_status_handler(State(state): State<AppState>) -> Response {
+    match state.firebase_auth.current_status(&state.secrets).await {
+        Ok(view) => Json(view).into_response(),
+        Err(err) => firebase_auth_error_response(err),
+    }
+}
+
+async fn api_auth_login_email_handler(
+    State(state): State<AppState>,
+    Json(req): Json<EmailLoginRequest>,
+) -> Response {
+    match state
+        .firebase_auth
+        .login_with_email(&req, &state.secrets)
+        .await
+    {
+        Ok(view) => Json(view).into_response(),
+        Err(err) => firebase_auth_error_response(err),
+    }
+}
+
+async fn api_auth_register_email_handler(
+    State(state): State<AppState>,
+    Json(req): Json<EmailRegisterRequest>,
+) -> Response {
+    match state
+        .firebase_auth
+        .register_with_email(&req, &state.secrets)
+        .await
+    {
+        Ok(view) => Json(view).into_response(),
+        Err(err) => firebase_auth_error_response(err),
+    }
+}
+
+async fn api_auth_browser_start_handler(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let ch = state.firebase_auth.start_browser_login();
+    Json(serde_json::to_value(ch).unwrap_or_else(|_| json!({})))
+}
+
+async fn api_auth_login_token_handler(
+    State(state): State<AppState>,
+    Json(req): Json<IdTokenLoginRequest>,
+) -> Response {
+    match state
+        .firebase_auth
+        .login_with_id_token(&req, &state.secrets)
+        .await
+    {
+        Ok(view) => Json(view).into_response(),
+        Err(err) => firebase_auth_error_response(err),
+    }
+}
+
+async fn api_auth_logout_handler(State(state): State<AppState>) -> Response {
+    match state.firebase_auth.logout(&state.secrets) {
+        Ok(view) => Json(view).into_response(),
+        Err(err) => firebase_auth_error_response(err),
+    }
+}
+
+async fn api_train_overview_handler(State(state): State<AppState>) -> Response {
+    let auth_view = match state.firebase_auth.current_status(&state.secrets).await {
+        Ok(v) => v,
+        Err(err) => return firebase_auth_error_response(err),
+    };
+    let models_dir = state.models_dir.clone();
+    let runs = state.runs.clone();
+    let overview_res =
+        tokio::task::spawn_blocking(move || build_trainer_overview(&models_dir, &runs)).await;
+    match overview_res {
+        Ok(overview) => Json(json!({
+            "auth": auth_view,
+            "overview": overview,
+        }))
+        .into_response(),
+        Err(e) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "overview_join_error",
+            &e.to_string(),
+        ),
+    }
+}
+
+async fn api_train_create_handler(
+    State(state): State<AppState>,
+    Json(req): Json<CreateTrainingJobRequest>,
+) -> Response {
+    let user = match state
+        .firebase_auth
+        .require_authenticated(&state.secrets)
+        .await
+    {
+        Ok(u) => u,
+        Err(err) => return firebase_auth_error_response(err),
+    };
+    let email = user.email.unwrap_or_else(|| "usuario@millm".to_string());
+    let work_dir = state.work_dir.clone();
+    let runs = state.runs.clone();
+    let compute = state.compute.clone();
+
+    let res = tokio::task::spawn_blocking(move || {
+        create_training_job(&req, &work_dir, &runs, compute.as_ref(), &email)
+    })
+    .await;
+
+    match res {
+        Ok(Ok(created)) => Json(created).into_response(),
+        Ok(Err(TrainerHubError::InvalidInput(msg))) => {
+            json_error(StatusCode::BAD_REQUEST, "invalid_train_request", &msg)
+        }
+        Ok(Err(TrainerHubError::HardwareGuard(msg))) => {
+            json_error(StatusCode::UNPROCESSABLE_ENTITY, "hardware_ram_guard", &msg)
+        }
+        Ok(Err(err)) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "train_create_failed",
+            &err.to_string(),
+        ),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SteerStreamingApiReq {
+    pub model: String,
+    pub directions: String,
+    pub out_name: String,
+    #[serde(default = "default_steer_preset")]
+    pub preset: String,
+    #[serde(default = "default_steer_alpha")]
+    pub alpha: f32,
+    #[serde(default = "default_steer_start")]
+    pub layer_start_ratio: f32,
+    #[serde(default = "default_steer_end")]
+    pub layer_end_ratio: f32,
+    #[serde(default = "default_out_dtype")]
+    pub out_dtype: String,
+}
+
+fn default_steer_preset() -> String {
+    "abliterate".to_string()
+}
+fn default_steer_alpha() -> f32 {
+    1.0
+}
+fn default_steer_start() -> f32 {
+    0.15
+}
+fn default_steer_end() -> f32 {
+    0.92
+}
+
+async fn api_steer_presets_handler() -> Json<serde_json::Value> {
+    Json(json!({ "presets": list_steering_presets() }))
+}
+
+async fn api_steer_plan_handler(Json(req): Json<ColabSteeringPlanRequest>) -> Response {
+    match build_colab_steering_plan(&req) {
+        Ok(plan) => Json(plan).into_response(),
+        Err(e) => json_error(StatusCode::BAD_REQUEST, "invalid_steer_plan", &e.to_string()),
+    }
+}
+
+async fn api_steer_streaming_handler(
+    State(state): State<AppState>,
+    Json(req): Json<SteerStreamingApiReq>,
+) -> Response {
+    let model_path = match resolve_model_path(&state.models_dir, &req.model) {
+        Ok(p) => p,
+        Err(e) => return json_error(StatusCode::BAD_REQUEST, "invalid_model_path", &e.to_string()),
+    };
+    let dirs_path = match resolve_model_path(&state.models_dir, &req.directions) {
+        Ok(p) => p,
+        Err(e) => {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_directions_path",
+                &e.to_string(),
+            )
+        }
+    };
+    let out_path = match resolve_output_path(&state.models_dir, &req.out_name) {
+        Ok(p) => p,
+        Err(e) => return json_error(StatusCode::BAD_REQUEST, "invalid_out_path", &e.to_string()),
+    };
+    let out_dtype = match req.out_dtype.to_ascii_lowercase().as_str() {
+        "f32" | "fp32" => OutDtype::F32,
+        _ => OutDtype::F16,
+    };
+    let cfg = StreamingSteerConfig {
+        preset: req.preset,
+        alpha: req.alpha,
+        layer_start_ratio: req.layer_start_ratio,
+        layer_end_ratio: req.layer_end_ratio,
+        out_dtype,
+    };
+
+    let res = tokio::task::spawn_blocking(move || {
+        apply_directional_ablation_streaming(&model_path, &dirs_path, &out_path, &cfg)
+    })
+    .await;
+
+    match res {
+        Ok(Ok(rep)) => Json(rep).into_response(),
+        Ok(Err(e)) => json_error(StatusCode::BAD_REQUEST, "steer_failed", &e.to_string()),
+        Err(e) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "steer_join_error",
+            &e.to_string(),
+        ),
+    }
 }
 
 async fn api_pairing_start_handler(State(state): State<AppState>) -> Json<serde_json::Value> {

@@ -31,6 +31,8 @@ modulo correspondiente en `millm_studio/` y `references/fusion-y-eval.md`.
 | `grpo` | `--work_dir` `--steps` `--group_size` `--lr` `--kl_beta` `--seed` `--save_every` `--reset_resume` `--metrics_out` `--verifier_timeout` `--chunk_mb` |
 | `reason` | `--work_dir` `--base_ckpt` `--out_name` `--data` `--steps` `--batch_size` `--grad_accum` `--lr` `--think_weight` `--seed` `--save_every` `--log_every` `--metrics_out` `--repeat_tasks` `--repeat_handcrafted` `--reset_resume` `--dtype` `--grad_checkpoint` `--compile` `--chunk_mb` |
 | `merge` | `--method` `--ckpts` `--out` `--base` `--weights` `--scales` `--t` `--density` `--drop_rate` `--seed` `--chunk_mb` |
+| `expand` | `--base_model` `--strategy` `--add_params_m` `--add_layers` `--num_experts` `--moe_top_k` `--domain` `--goal` `--extra_jsonl` `--steps` `--dtype` `--out_dir` `--seed` |
+| `steer` | `--ckpt` `--hf_model` `--tokenizer` `--preset` `--pos_file` `--neg_file` `--alpha` `--rank` `--layer_start` `--layer_end` `--save_directions` `--dtype` `--out` |
 | `export-gguf` | `--ckpt` `--tokenizer` `--out` `--quant` `--name` `--modelfile` `--chunk_mb` |
 | `export-safetensors` | `--ckpt` `--out` `--dtype` |
 | `eval` | `--mode` `--session` `--remote_dir` `--model_dir` `--ckpts` `--out_md` `--out_json` `--golden` `--rubric_file` `--val_bin` `--val_meta` `--val_text` `--val_seq_len` `--val_max_blocks` `--verifier_timeout` `--temperature` `--top_p` `--max_new_tokens` `--repetition_penalty` `--int8` `--prompts` `--out-md` `--out-json` |
@@ -51,13 +53,13 @@ Notas de flags:
 
 ```text
 usage: millm_studio [-h]
-                    {info,check,colab-status,colab-stop,data,tokenizer,pretrain,sft,dpo,grpo,reason,merge,export-gguf,export-safetensors,eval,watch,chat,ui,data-factory,feedback-datasets}
+                    {info,check,colab-status,colab-stop,data,tokenizer,pretrain,sft,dpo,grpo,reason,merge,export-gguf,export-safetensors,eval,watch,chat,ui,data-factory,feedback-datasets,expand,steer}
                     ...
 
 MiLLM-Studio CLI
 
 positional arguments:
-  {info,check,colab-status,colab-stop,data,tokenizer,pretrain,sft,dpo,grpo,reason,merge,export-gguf,export-safetensors,eval,watch,chat,ui,data-factory,feedback-datasets}
+  {info,check,colab-status,colab-stop,data,tokenizer,pretrain,sft,dpo,grpo,reason,merge,export-gguf,export-safetensors,eval,watch,chat,ui,data-factory,feedback-datasets,expand,steer}
     info                Muestra las mejoras y arquitectura de MiLLM-Studio
     check               Verifica entorno local, paquetes y modelos guardados
     colab-status        Estado de la sesión de Colab
@@ -84,6 +86,8 @@ positional arguments:
                         subcomando)
     feedback-datasets   Ejecuta módulo feedback-datasets (usa --help tras el
                         subcomando)
+    expand              Ejecuta módulo expand (usa --help tras el subcomando)
+    steer               Ejecuta módulo steer (usa --help tras el subcomando)
 
 options:
   -h, --help            show this help message and exit
@@ -579,6 +583,110 @@ options:
   --seed SEED           Semilla RNG para DARE-TIES.
   --chunk_mb CHUNK_MB   Tamaño máximo en MB para los fragmentos .partN (0 =
                         solo .pt, sin partes).
+```
+
+## `millm_studio expand --help`
+
+```text
+usage: millm_studio expand [-h] --base_model BASE_MODEL
+                           [--strategy {block_expansion,moe_upcycling,lora,continual_sft}]
+                           [--add_params_m ADD_PARAMS_M]
+                           [--add_layers ADD_LAYERS]
+                           [--num_experts NUM_EXPERTS] [--moe_top_k MOE_TOP_K]
+                           [--domain DOMAIN] [--goal GOAL]
+                           [--extra_jsonl EXTRA_JSONL] [--steps STEPS]
+                           [--dtype {keep,f16,f32,bf16}] --out_dir OUT_DIR
+                           [--seed SEED]
+
+Expande parámetros (Block Expansion / Sparse MoE Upcycling) y especializa
+modelos MiLLM o Hugging Face (Qwen/Llama).
+
+options:
+  -h, --help            show this help message and exit
+  --base_model BASE_MODEL
+                        Ruta local (.safetensors / .pt) o ID de Hugging Face
+                        (ej. Qwen/Qwen2.5-1.5B-Instruct).
+  --strategy {block_expansion,moe_upcycling,lora,continual_sft}
+                        Técnica de expansión: block_expansion (+capas
+                        identidad), moe_upcycling (+expertos), lora o
+                        continual_sft.
+  --add_params_m ADD_PARAMS_M
+                        Parámetros nuevos objetivo a sumar en millones (ej.
+                        500 o 2000 para +2B; default: 250).
+  --add_layers ADD_LAYERS
+                        Cantidad exacta de bloques nuevos a insertar (0 =
+                        calcular automáticamente desde --add_params_m).
+  --num_experts NUM_EXPERTS
+                        Cantidad de expertos cuando --strategy=moe_upcycling
+                        (default: 4).
+  --moe_top_k MOE_TOP_K
+                        Expertos activos por token en moe_upcycling (default:
+                        2).
+  --domain DOMAIN       Dominio objetivo para el dataset semilla de
+                        especialización.
+  --goal GOAL           Descripción en lenguaje natural de lo que debe
+                        aprender el modelo expandido.
+  --extra_jsonl EXTRA_JSONL
+                        Ruta opcional a un archivo .jsonl propio de pares
+                        user/assistant.
+  --steps STEPS         Pasos objetivo recomendados para registrar en el plan
+                        de entrenamiento.
+  --dtype {keep,f16,f32,bf16}
+                        Precisión al guardar .safetensors expandido (default:
+                        f16).
+  --out_dir OUT_DIR     Carpeta de salida para el checkpoint expandido,
+                        dataset semilla y reporte.
+  --seed SEED           Semilla determinística (default: 42).
+```
+
+## `millm_studio steer --help`
+
+```text
+usage: millm_studio steer [-h] [--ckpt CKPT] [--hf_model HF_MODEL]
+                          [--tokenizer TOKENIZER]
+                          [--preset {abliterate,anti_slop,anti_sycophancy,concise}]
+                          [--pos_file POS_FILE] [--neg_file NEG_FILE]
+                          [--alpha ALPHA] [--rank RANK]
+                          [--layer_start LAYER_START] [--layer_end LAYER_END]
+                          [--save_directions SAVE_DIRECTIONS]
+                          [--dtype {keep,f16,f32,bf16}] --out OUT
+
+Abliteración Direccional Multi-Rango (ARA) y Steering de pesos sin entrenar
+(100 % MIT).
+
+options:
+  -h, --help            show this help message and exit
+  --ckpt CKPT           Ruta a un checkpoint local MiLLM (.safetensors o .pt)
+                        para procesar en NumPy sin PyTorch.
+  --hf_model HF_MODEL   ID o carpeta de un modelo Hugging Face (ej.
+                        Qwen/Qwen2.5-1.5B-Instruct) para procesar en
+                        PyTorch/GPU.
+  --tokenizer TOKENIZER
+                        Ruta opcional a tokenizer.json al procesar un
+                        checkpoint local --ckpt.
+  --preset {abliterate,anti_slop,anti_sycophancy,concise}
+                        Preset de modificación de comportamiento (default:
+                        abliterate).
+  --pos_file POS_FILE   Archivo .txt/.jsonl propio con ejemplos del
+                        comportamiento a eliminar (+).
+  --neg_file NEG_FILE   Archivo .txt/.jsonl propio con ejemplos del
+                        comportamiento deseado (-).
+  --alpha ALPHA         Intensidad de proyección (1.0 = abliteración ortogonal
+                        exacta; default: 1.0).
+  --rank RANK           Rango SVD / ARA de direcciones ortonormales por capa
+                        (default: 2).
+  --layer_start LAYER_START
+                        Fracción inicial de capas a modificar (default: 0.15).
+  --layer_end LAYER_END
+                        Fracción final de capas a modificar (default: 0.92).
+  --save_directions SAVE_DIRECTIONS
+                        Ruta opcional .safetensors donde exportar los vectores
+                        U_l extraídos (para millm.exe steer).
+  --dtype {keep,f16,f32,bf16}
+                        Precisión de salida al guardar .safetensors local
+                        (default: f16).
+  --out OUT             Ruta de salida (.safetensors para --ckpt o carpeta
+                        para --hf_model).
 ```
 
 ## `millm_studio export-gguf --help`

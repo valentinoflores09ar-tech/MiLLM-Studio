@@ -323,7 +323,7 @@ class TestNotebook250mAndGate(unittest.TestCase):
     def test_notebook_mode_250m_cells(self):
         nb = _load_notebook()
         cfg = "".join(_cell(nb, "sec5-config-code")["source"])
-        self.assertIn('["53m", "150m", "250m", "300m"]', cfg)
+        self.assertIn('["53m", "150m", "250m", "300m", "500m"]', cfg)
         self.assertIn("TARGET_STEPS_250M = 5000", cfg)
         self.assertIn('"/content/mi_llm_250m"', cfg)
         self.assertIn('"millm-es-250m-reason"', cfg)

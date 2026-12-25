@@ -225,7 +225,11 @@ impl CopilotState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let configured_providers = secrets.list_configured()?;
+        let configured_providers: Vec<String> = secrets
+            .list_configured()?
+            .into_iter()
+            .filter(|p| p != "firebase_session")
+            .collect();
         let configured = configured_providers.iter().any(|p| p == &cfg.provider);
         let budget = self.budget.lock().unwrap_or_else(|e| e.into_inner()).clone();
         Ok(CopilotStatusView {

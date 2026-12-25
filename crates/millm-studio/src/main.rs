@@ -11,7 +11,8 @@ use millm_studio_core::models::{scan_models_dir, sha256_file_hex};
 use millm_studio_core::native_engine::{format_chat_prompt, NativeModel};
 use millm_studio_core::sampler::SamplingParams;
 use millm_studio_core::server::{bind_and_serve_local, serve_http, AppState};
-use tao::dpi::LogicalSize;
+use millm_studio_core::steering::{apply_directional_ablation_streaming, StreamingSteerConfig};
+use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop};
 use tao::window::WindowBuilder;
@@ -116,6 +117,25 @@ enum Commands {
         #[arg(long)]
         raw_prompt: bool,
     },
+    /// Aplica abliteracion / steering direccional en streaming (< 200 MB RAM, 100% MIT)
+    Steer {
+        #[arg(long)]
+        model: PathBuf,
+        #[arg(long)]
+        directions: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "abliterate")]
+        preset: String,
+        #[arg(long, default_value_t = 1.0)]
+        alpha: f32,
+        #[arg(long, default_value_t = 0.15)]
+        layer_start: f32,
+        #[arg(long, default_value_t = 0.92)]
+        layer_end: f32,
+        #[arg(long, default_value = "f16")]
+        dtype: String,
+    },
 }
 
 #[cfg(windows)]
@@ -154,17 +174,57 @@ fn has_local_models(dir: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
+fn find_existing_scratch_models_dir() -> Option<PathBuf> {
+    if let Ok(raw_env) = std::env::var("MILLM_MODEL_DIRS") {
+        let sep = if cfg!(windows) { ';' } else { ':' };
+        for part in raw_env.split(sep).map(str::trim).filter(|s| !s.is_empty()) {
+            let candidate = PathBuf::from(part);
+            if has_local_models(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
+    let scratch = PathBuf::from(home)
+        .join(".gemini")
+        .join("antigravity")
+        .join("scratch");
+    for sub in [
+        "mi-llm-es-v2-chat",
+        "mi-llm-pro-88m",
+        "mi-llm-pro-53m",
+        "mi-llm-desde-cero",
+    ] {
+        let dir = scratch.join(sub);
+        if has_local_models(&dir) {
+            return Some(dir);
+        }
+    }
+    None
+}
+
 fn run_desktop(models_dir_opt: Option<PathBuf>, preferred_port: u16) -> Result<(), Box<dyn std::error::Error>> {
     let data_dir = resolve_desktop_data_dir();
     std::fs::create_dir_all(&data_dir)?;
 
     let local_models = PathBuf::from("./modelos");
+    let appdata_models = data_dir.join("modelos");
+    let exe_models = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("modelos")))
+        .filter(|p| has_local_models(p));
     let models_dir = if let Some(explicit) = models_dir_opt {
         explicit
     } else if has_local_models(&local_models) {
         local_models
+    } else if let Some(em) = exe_models {
+        em
+    } else if has_local_models(&appdata_models) {
+        appdata_models
+    } else if let Some(scratch_dir) = find_existing_scratch_models_dir() {
+        scratch_dir
     } else {
-        data_dir.join("modelos")
+        appdata_models
     };
     std::fs::create_dir_all(&models_dir)?;
 
@@ -184,11 +244,35 @@ fn run_desktop(models_dir_opt: Option<PathBuf>, preferred_port: u16) -> Result<(
     let url = format!("http://{local_addr}");
 
     let event_loop = EventLoop::new();
-    let window = WindowBuilder::new()
+    let monitor_opt = event_loop
+        .primary_monitor()
+        .or_else(|| event_loop.available_monitors().next());
+
+    let mut win_builder = WindowBuilder::new()
         .with_title("MiLLM Studio")
-        .with_inner_size(LogicalSize::new(1280.0, 820.0))
-        .with_min_inner_size(LogicalSize::new(900.0, 600.0))
-        .build(&event_loop)?;
+        .with_min_inner_size(LogicalSize::new(820.0, 520.0));
+
+    if let Some(mon) = monitor_opt {
+        let scale = mon.scale_factor();
+        let mon_size = mon.size().to_logical::<f64>(scale);
+        let mon_pos = mon.position().to_logical::<f64>(scale);
+        // Reservar margen real para barra de tareas (~48 px) y decoracion de ventana (~44 px)
+        // de modo que la caja inferior del chat nunca quede tapada en monitores 1600x900 o 1366x768.
+        let safe_max_w = (mon_size.width - 72.0).max(820.0);
+        let safe_max_h = (mon_size.height - 128.0).max(520.0);
+        let target_w = 1220.0_f64.min(safe_max_w);
+        let target_h = 740.0_f64.min(safe_max_h);
+        let usable_h = (mon_size.height - 48.0).max(target_h + 36.0);
+        let pos_x = mon_pos.x + ((mon_size.width - target_w) / 2.0).max(12.0);
+        let pos_y = mon_pos.y + ((usable_h - target_h - 36.0) / 2.0).max(12.0);
+        win_builder = win_builder
+            .with_inner_size(LogicalSize::new(target_w, target_h))
+            .with_position(LogicalPosition::new(pos_x, pos_y));
+    } else {
+        win_builder = win_builder.with_inner_size(LogicalSize::new(1180.0, 700.0));
+    }
+
+    let window = win_builder.build(&event_loop)?;
 
     let mut web_ctx = WebContext::new(Some(webview_dir));
     let builder = WebViewBuilder::with_web_context(&mut web_ctx)
@@ -421,6 +505,39 @@ async fn run_cli(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
                     );
                 }
             }
+        }
+        Commands::Steer {
+            model,
+            directions,
+            out,
+            preset,
+            alpha,
+            layer_start,
+            layer_end,
+            dtype,
+        } => {
+            let out_dtype = match dtype.to_ascii_lowercase().as_str() {
+                "f32" | "fp32" => OutDtype::F32,
+                _ => OutDtype::F16,
+            };
+            let cfg = StreamingSteerConfig {
+                preset,
+                alpha,
+                layer_start_ratio: layer_start,
+                layer_end_ratio: layer_end,
+                out_dtype,
+            };
+            let rep = apply_directional_ablation_streaming(&model, &directions, &out, &cfg)?;
+            println!(
+                "OK steering ARA ({}, alpha={:.2}, rank={}): {}/{} tensores modificados -> {} ({:.2} MB max tensor RAM)",
+                rep.preset,
+                rep.alpha,
+                rep.rank_per_layer,
+                rep.tensors_modified,
+                rep.tensors_total,
+                rep.out_path,
+                rep.peak_tensor_mb
+            );
         }
     }
 

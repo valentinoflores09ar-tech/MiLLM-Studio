@@ -36,6 +36,7 @@ def cmd_info() -> int:
     print("Optimizador: Híbrido Muon (Newton-Schulz 5 pasos en 2D) + AdamW | AMP fp16/bf16 y --compile")
     print("Tokenizador: Byte-Level BPE propio (16.384 tokens, español + código) y perfiles data v1/v2")
     print("Post-entrenamiento: SFT (completo o LoRA liviano --lora_rank), DPO (dpo) y GRPO (40 tareas Python)")
+    print("Expansión y Steering MIT: Block Expansion / MoE Upcycling (expand) y Abliteración ARA sin entrenar (steer)")
     print("Razonamiento visible: bloques <think> (/pensar), traza token-a-token (/debug) y SFT R1 (reason)")
     print("Fusión, safetensors y GGUF v3: Linear/SLERP/TA/TIES/DARE-TIES + export-safetensors + export-gguf (f32/f16/q8_0/q4_0 + Modelfile)")
     print("Evaluación y monitoreo: val_bpb, perplejidad, rúbrica golden (--golden) y dashboard TUI (watch)")
@@ -90,6 +91,8 @@ def main(argv=None) -> int:
         "ui",
         "data-factory",
         "feedback-datasets",
+        "expand",
+        "steer",
     ):
         sub.add_parser(name, add_help=False, help=f"Ejecuta módulo {name} (usa --help tras el subcomando)")
 
@@ -151,5 +154,11 @@ def main(argv=None) -> int:
         return sub_main(rest) or 0
     if cmd == "feedback-datasets":
         from .feedback_datasets import main as sub_main
+        return sub_main(rest) or 0
+    if cmd == "expand":
+        from .model_expansion import main as sub_main
+        return sub_main(rest) or 0
+    if cmd == "steer":
+        from .steering import main as sub_main
         return sub_main(rest) or 0
     return 1

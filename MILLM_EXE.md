@@ -41,6 +41,7 @@ El flujo de release está en `.github/workflows/rust-release.yml`: corre `fmt`, 
 | `millm models` | Inventario de `.gguf` / `.safetensors` y estimación de ajuste a RAM de 4 GB. | Implementado |
 | `millm keygen` | Genera una API key local `millm_sk_...`; guarda solo su hash SHA-256. | Implementado |
 | `millm verify-sha256` | SHA-256 en streaming de un archivo, con comparación opcional contra el hash esperado. | Implementado |
+| `millm steer` | Abliteración Direccional Multi-Rango (ARA) y Weight Steering en streaming (`< 200 MB` RAM, 100 % MIT) sobre `.safetensors`. | Implementado |
 
 `millm-tokenizer.exe` es un binario separado con cuatro subcomandos: `train`, `encode`,
 `decode` e `info`.

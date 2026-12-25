@@ -42,5 +42,6 @@ Thumbs.db
 Gemini_Generated_Image_*.jpeg
 .archify/
 tmp_smoke_*/
+dist-v*/
 motivacion.txt
 crates/Cargo.lock

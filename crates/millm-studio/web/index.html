@@ -47,12 +47,13 @@
     .sidebar {
       width: 244px;
       flex: 0 0 244px;
-      height: 100vh;
+      height: 100%;
+      min-height: 0;
       display: flex;
       flex-direction: column;
       background: var(--sidebar);
       border-right: 1px solid var(--border);
-      padding: 14px 10px 10px;
+      padding: 12px 10px 10px;
       user-select: none;
     }
 
@@ -201,10 +202,60 @@
     .workspace {
       flex: 1 1 auto;
       min-width: 0;
-      height: 100vh;
+      height: 100%;
+      min-height: 0;
       display: flex;
       flex-direction: column;
       background: var(--bg);
+    }
+
+    @media (max-height: 780px) {
+      .sidebar { padding: 8px 8px; }
+      .brand-block { padding: 2px 6px 10px; margin-bottom: 6px; }
+      .nav-scroll { gap: 9px; }
+      .tab-btn { padding: 6px 9px; font-size: 12.5px; }
+      .sidebar-footer { padding: 8px; margin-top: 6px; }
+      .topbar { flex: 0 0 48px; padding: 0 16px; }
+      .chat-stream-wrap { padding: 12px 20px; }
+      .chat-empty { padding: 12px 12px; }
+      .composer-wrap { padding: 9px 18px 11px; }
+    }
+
+    dialog.auth-dialog {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      padding: 20px;
+      width: min(440px, 92vw);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
+    }
+    dialog.auth-dialog::backdrop {
+      background: rgba(5, 8, 13, 0.72);
+    }
+    .account-box {
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .account-email {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-soft);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
     }
 
     .topbar {
@@ -618,6 +669,14 @@
       <div>
         <div class="nav-group-label">Laboratorio</div>
         <nav class="nav-list">
+          <button class="tab-btn" type="button" data-tab="train" data-title="Entrenar y Crear Modelo" data-sub="Desde cero o expandiendo Qwen / modelos locales (GPU o Colab)">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4M5 4l3-2 3 2"/><rect x="2.5" y="7" width="11" height="6.5" rx="1.5"/><path d="M5.5 10.2h5"/></svg>
+            <span>Entrenar y Crear</span>
+          </button>
+          <button class="tab-btn" type="button" data-tab="steer" data-title="Abliteración y Steering (MIT)" data-sub="Modificación matemática de pesos sin reentrenar">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5L13.5 2.5"/><path d="M9.5 2.5h4v4"/><circle cx="5" cy="5" r="2"/><circle cx="11" cy="11" r="2"/></svg>
+            <span>Abliterar / Steering</span>
+          </button>
           <button class="tab-btn" type="button" data-tab="models" data-title="Modelos y Hardware" data-sub="Inventario local y perfil de esta PC">
             <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/><path d="M6.2 1.8v1.7M9.8 1.8v1.7M6.2 12.5v1.7M9.8 12.5v1.7M1.8 6.2h1.7M1.8 9.8h1.7M12.5 6.2h1.7M12.5 9.8h1.7"/></svg>
             <span>Modelos y Hardware</span>
@@ -648,6 +707,11 @@
       </div>
     </div>
 
+    <div class="account-box">
+      <div class="account-email" id="sidebarAuthLabel">Sin sesión iniciada</div>
+      <button class="secondary btn-sm" id="sidebarAuthBtn" type="button">Ingresar</button>
+    </div>
+
     <div class="sidebar-footer">
       <div class="engine-dot-row">
         <span class="status-dot" id="healthDot"></span>
@@ -667,9 +731,12 @@
         <div class="topbar-title" id="topbarTitle">Chat Local</div>
         <div class="topbar-sub" id="topbarSub">Inferencia directa e inspector X-Ray</div>
       </div>
-      <div class="topbar-right" id="chatTopControls">
-        <select id="chatModel" aria-label="Modelo activo"></select>
-        <button class="secondary btn-sm" id="toggleParamsBtn" type="button">Parámetros</button>
+      <div class="topbar-right">
+        <button class="primary btn-sm" id="topGoTrainBtn" type="button">Entrenar modelo</button>
+        <div id="chatTopControls" style="display:flex;align-items:center;gap:8px;">
+          <select id="chatModel" aria-label="Modelo activo"></select>
+          <button class="secondary btn-sm" id="toggleParamsBtn" type="button">Parámetros</button>
+        </div>
       </div>
 
       <div class="params-popover" id="paramsPopover" aria-label="Parámetros de generación">
@@ -699,8 +766,9 @@
                 <div class="status-line">Copiá un archivo <code>.gguf</code> en: <code id="modelsDirPath" style="color:var(--text);">./modelos</code></div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button class="secondary btn-sm" id="copyModelsDirBtn" type="button">Copiar carpeta</button>
-                <button class="secondary btn-sm" id="bannerGoCopilotBtn" type="button">Ir a Copiloto BYOK</button>
+                <button class="secondary btn-sm" id="openModelsDirBtn" type="button">Abrir carpeta</button>
+                <button class="secondary btn-sm" id="copyModelsDirBtn" type="button">Copiar ruta</button>
+                <button class="secondary btn-sm" id="bannerGoTrainBtn" type="button">Entrenar mi modelo</button>
                 <button class="primary btn-sm" id="bannerGoModelsBtn" type="button">Modelos y Hardware</button>
               </div>
             </div>
@@ -808,6 +876,210 @@
         </div>
       </section>
 
+      <!-- ==================== ENTRENAR Y CREAR MODELO ==================== -->
+      <section id="tab-train" class="panel">
+        <div class="panel-inner">
+          <div class="card-box" id="trainAuthGate" style="border-color:rgba(56,189,248,0.4);background:rgba(56,189,248,0.06);">
+            <div class="row" style="justify-content:space-between;align-items:center;">
+              <div style="flex:1 1 320px;">
+                <strong style="display:block;font-size:14px;color:var(--accent);margin-bottom:4px;">Iniciá sesión con tu cuenta de MiLLM Studio / MiLLM-Web</strong>
+                <div class="status-line">Para crear un modelo desde cero o expandir un modelo existente (ej. Qwen + parámetros nuevos) necesitás iniciar sesión en el ejecutable. Tu sesión se guarda segura en Windows Credential Manager.</div>
+              </div>
+              <button class="primary" id="trainOpenAuthBtn" type="button">Iniciar sesión</button>
+            </div>
+          </div>
+
+          <div id="trainStudioBody" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
+            <div class="grid-2">
+              <div class="card-box">
+                <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px;">
+                  <strong>Tus modelos locales</strong>
+                  <button class="secondary btn-sm" id="trainOpenFolderBtn" type="button">Abrir carpeta</button>
+                </div>
+                <div class="status-line" id="trainModelsSummary">Escaneando carpeta local...</div>
+              </div>
+              <div class="card-box">
+                <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px;">
+                  <strong>Hardware y cómputo detectado</strong>
+                  <span class="badge ok" id="trainHwTierBadge">Detectando</span>
+                </div>
+                <div class="status-line" id="trainHwSummary">Analizando CPU, RAM y GPU...</div>
+              </div>
+            </div>
+
+            <div class="card-box">
+              <strong style="display:block;margin-bottom:6px;">1. ¿Qué querés entrenar o crear?</strong>
+              <p class="status-line" style="margin:0 0 10px;">Elegí una plantilla rápida o escribí con tus palabras qué especialidad querés darle a tu modelo.</p>
+              <div class="pill-row" id="trainDomainTemplates" style="margin-bottom:12px;"></div>
+              <div class="row" style="margin-bottom:12px;">
+                <div class="col">
+                  <label for="trProjectName">Nombre de tu nuevo modelo</label>
+                  <input id="trProjectName" value="MiLLM-CyberDef-Pro" placeholder="Ej: MiQwen-CyberDef-3.5B" />
+                </div>
+                <div class="col">
+                  <label for="trOrigin">Punto de partida</label>
+                  <select id="trOrigin">
+                    <option value="from_existing">Partir de un modelo local o base (ej. Qwen) y expandirlo</option>
+                    <option value="from_scratch">Empezar un modelo nuevo 100 % desde cero (MiLLM)</option>
+                  </select>
+                </div>
+              </div>
+              <label for="trGoalPrompt">Descripción de lo que querés que aprenda (en español)</label>
+              <textarea id="trGoalPrompt" rows="2" placeholder="Ej: Quiero un experto en ciberseguridad defensiva, auditoría OWASP, hardening y programación segura en Rust y Python.">Especialista en ciberseguridad defensiva, auditoría de código seguro OWASP, análisis de logs y programación en Rust y Python.</textarea>
+            </div>
+
+            <div class="card-box" id="trExistingBox">
+              <strong style="display:block;margin-bottom:8px;">2. Modelo base y expansión de parámetros</strong>
+              <div class="pill-row" style="margin-bottom:10px;">
+                <button class="secondary btn-sm" type="button" data-base-pick="Qwen/Qwen2.5-0.5B-Instruct">Qwen2.5 0.5B</button>
+                <button class="secondary btn-sm" type="button" data-base-pick="Qwen/Qwen2.5-1.5B-Instruct">Qwen2.5 1.5B</button>
+                <button class="secondary btn-sm" type="button" data-base-pick="Qwen/Qwen2.5-Coder-3B-Instruct">Qwen2.5 Coder 3B</button>
+                <button class="secondary btn-sm" type="button" data-base-pick="Qwen/Qwen3-4B">Qwen3 4B</button>
+              </div>
+              <div class="row">
+                <div class="col">
+                  <label for="trBaseModel">Modelo base (archivo local o ID Hugging Face)</label>
+                  <input id="trBaseModel" list="trLocalModelsDatalist" value="Qwen/Qwen2.5-1.5B-Instruct" placeholder="Qwen/Qwen2.5-1.5B-Instruct o tu .safetensors" />
+                  <datalist id="trLocalModelsDatalist"></datalist>
+                </div>
+                <div class="col">
+                  <label for="trExpansion">Técnica para agregar capacidad</label>
+                  <select id="trExpansion">
+                    <option value="block_expansion">Block Expansion (+capas reales estilo Llama-Pro, sin olvido)</option>
+                    <option value="moe_upcycling">Sparse MoE Upcycling (multiplicar expertos por dominio)</option>
+                    <option value="lora_specialist">Adaptador LoRA / QLoRA fusionable</option>
+                  </select>
+                </div>
+                <div class="col" id="trAddedParamsCol">
+                  <label for="trAddedMillions">Parámetros nuevos a sumar (en Millones; 2000 = +2B)</label>
+                  <input id="trAddedMillions" type="number" min="16" max="16000" step="50" value="2000" />
+                </div>
+                <div class="col hidden" id="trExpertsCol">
+                  <label for="trNumExperts">Cantidad de expertos MoE</label>
+                  <input id="trNumExperts" type="number" min="2" max="16" value="4" />
+                </div>
+              </div>
+            </div>
+
+            <div class="card-box hidden" id="trScratchBox">
+              <strong style="display:block;margin-bottom:8px;">2. Tamaño del modelo nuevo desde cero</strong>
+              <div class="row">
+                <div class="col">
+                  <label for="trScratchPreset">Preset de arquitectura MiLLM</label>
+                  <select id="trScratchPreset">
+                    <option value="53m">53.5M (corre y fusiona en 4 GB RAM · T4 rápido)</option>
+                    <option value="88m" selected>88M v2 (ideal para chatear fluido en PC de 4 GB RAM)</option>
+                    <option value="120m">120M (intermedio GQA 12:4)</option>
+                    <option value="150m">150M (pipeline con razonamiento &lt;think&gt;)</option>
+                    <option value="250m">250M (vocabulario 32k · contexto 2048 · A100)</option>
+                    <option value="300m">300M v3 (303M params · receta 47 · A100)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="card-box">
+              <strong style="display:block;margin-bottom:8px;">3. Cómputo, pasos y apuntes propios (opcional)</strong>
+              <div class="row" style="margin-bottom:12px;">
+                <div class="col">
+                  <label for="trComputeTarget">¿Dónde querés ejecutar el entrenamiento?</label>
+                  <select id="trComputeTarget">
+                    <option value="colab_gpu" selected>Google Colab GPU (nube oficial · no consume tus 4 GB de RAM)</option>
+                    <option value="local_device">Mi GPU / PC local (verifica RAM y CUDA antes de arrancar)</option>
+                  </select>
+                </div>
+                <div class="col">
+                  <label for="trSteps">Pasos objetivo</label>
+                  <input id="trSteps" type="number" min="50" max="300000" step="100" value="1500" />
+                </div>
+              </div>
+              <label for="trInlineCorpus">Ejemplos o apuntes propios (opcional: <code>pregunta -&gt; respuesta</code>, texto o JSONL)</label>
+              <textarea id="trInlineCorpus" rows="3" placeholder="¿Cómo prevenir inyección SQL en Rust? -> Usá consultas parametrizadas con tipos fuertes y nunca concatenes strings."></textarea>
+              <div class="row" style="margin-top:12px;align-items:center;">
+                <button class="primary" id="runCreateTrainBtn" type="button">Preparar y lanzar entrenamiento</button>
+                <span class="status-line" id="trainCreateMsg" aria-live="polite"></span>
+              </div>
+            </div>
+
+            <div class="card-box hidden" id="trainResultBox" style="border-color:rgba(52,211,153,0.45);">
+              <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <strong id="trainResTitle" style="color:var(--ok);">Proyecto preparado</strong>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button class="secondary btn-sm" id="copyTrainCellBtn" type="button">Copiar celda Colab</button>
+                  <a id="openColabTrainLink" href="https://colab.research.google.com/github/valentinoflores09ar-tech/MiLLM-Studio/blob/main/notebooks/MiLLM_Studio_Colab.ipynb" target="_blank" rel="noopener noreferrer" style="text-decoration:none;"><button class="primary btn-sm" type="button">Abrir Google Colab GPU</button></a>
+                </div>
+              </div>
+              <p class="status-line" id="trainResNote" style="margin:0 0 8px;"></p>
+              <pre id="trainResCode"></pre>
+            </div>
+
+            <div class="card-box">
+              <strong style="display:block;margin-bottom:8px;">Tus corridas preparadas</strong>
+              <table>
+                <thead><tr><th>Run ID</th><th>Configuración</th><th>Backend</th><th>Estado</th></tr></thead>
+                <tbody id="trainRunsTable"><tr><td colspan="4">Todavía no creaste corridas en esta carpeta.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== ABLITERACIÓN Y STEERING (MIT) ==================== -->
+      <section id="tab-steer" class="panel">
+        <div class="panel-inner">
+          <div class="card-box">
+            <strong style="display:block;margin-bottom:4px;">Abliteración Direccional Multi-Rango (ARA) y Steering sin reentrenar · 100 % MIT</strong>
+            <p class="status-line" style="margin:0 0 12px;">Modifica matemáticamente las matrices residuales (<code>o_proj</code> y <code>down_proj</code>: <code>W' = W - alpha * U * U^T * W</code>) para abliterar sobre-rechazos, eliminar relleno robótico (slop) o quitar adulación sin destruir el razonamiento del modelo.</p>
+            <div class="row" style="margin-bottom:12px;">
+              <div class="col">
+                <label for="stTargetModel">Modelo objetivo (Hugging Face o checkpoint local)</label>
+                <input id="stTargetModel" value="Qwen/Qwen2.5-1.5B-Instruct" placeholder="Qwen/Qwen3-4B-Instruct o ./modelos/modelo.safetensors" />
+              </div>
+              <div class="col">
+                <label for="stPreset">Modo / Preset</label>
+                <select id="stPreset">
+                  <option value="abliterate" selected>Abliteración (eliminar sobre-rechazos · alpha=1.0)</option>
+                  <option value="anti_slop">Anti-Slop (quitar muletillas y relleno)</option>
+                  <option value="anti_sycophancy">Sin adulación (cero condescendencia)</option>
+                  <option value="concise">Conciso y directo</option>
+                </select>
+              </div>
+            </div>
+            <div class="row" style="margin-bottom:12px;">
+              <div class="col">
+                <label for="stAlpha">Intensidad Alpha (1.0 = abliteración ortogonal exacta)</label>
+                <input id="stAlpha" type="number" step="0.05" min="-2.0" max="2.5" value="1.0" />
+              </div>
+              <div class="col">
+                <label for="stRank">Rango SVD / ARA (k direcciones)</label>
+                <input id="stRank" type="number" step="1" min="1" max="8" value="2" />
+              </div>
+              <div class="col" style="display:flex;align-items:center;gap:8px;padding-bottom:6px;">
+                <input id="stUseHereticCli" type="checkbox" style="width:auto;" />
+                <label for="stUseHereticCli" style="margin:0;cursor:pointer;">Usar CLI externo <code>heretic-llm</code> en Colab GPU</label>
+              </div>
+            </div>
+            <div class="row">
+              <button class="primary" id="btnBuildSteerPlan" type="button">Generar celda GPU / Colab y comando</button>
+              <button class="secondary" id="btnCopySteerCell" type="button">Copiar código</button>
+            </div>
+            <pre id="steerPlanOut" style="margin-top:12px;">Elegí un modelo y hacé clic en «Generar celda GPU / Colab y comando».</pre>
+          </div>
+
+          <div class="card-box">
+            <strong style="display:block;margin-bottom:4px;">Aplicación instantánea en Streaming Local Rust (&lt; 200 MB RAM)</strong>
+            <p class="status-line" style="margin:0 0 12px;">Si ya tenés el checkpoint <code>.safetensors</code> y su vector de direcciones <code>.safetensors</code> en tu carpeta local de modelos, aplicalo acá mismo sin Python ni GPU.</p>
+            <div class="row" style="margin-bottom:12px;">
+              <div class="col"><label for="stLocalModel">Modelo (.safetensors en modelos/)</label><input id="stLocalModel" placeholder="modelo.safetensors" /></div>
+              <div class="col"><label for="stLocalDirs">Direcciones (.safetensors)</label><input id="stLocalDirs" placeholder="direcciones.safetensors" /></div>
+              <div class="col"><label for="stLocalOut">Archivo de salida</label><input id="stLocalOut" value="modelo_abliterated.safetensors" /></div>
+            </div>
+            <button class="secondary" id="btnRunLocalSteer" type="button">Aplicar abliteración en streaming local</button>
+            <pre id="steerLocalOut" style="margin-top:10px;">Listo para procesar en streaming.</pre>
+          </div>
+        </div>
+      </section>
+
       <!-- ==================== MODELOS Y HARDWARE ==================== -->
       <section id="tab-models" class="panel">
         <div class="panel-inner">
@@ -909,6 +1181,58 @@
       </section>
     </main>
   </div>
+
+  <dialog class="auth-dialog" id="authDialog" aria-label="Iniciar sesión en MiLLM Studio">
+    <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <strong style="font-size:15px;">Cuenta MiLLM Studio (sincronizada con MiLLM-Web)</strong>
+      <button class="secondary btn-sm" id="closeAuthDialogBtn" type="button">Cerrar</button>
+    </div>
+    <div class="pill-row" style="margin-bottom:12px;">
+      <button class="secondary btn-sm" type="button" data-auth-mode="login">Iniciar sesión</button>
+      <button class="secondary btn-sm" type="button" data-auth-mode="register">Crear cuenta</button>
+      <button class="secondary btn-sm" type="button" data-auth-mode="google">Google / Web</button>
+    </div>
+
+    <div id="authPaneLogin">
+      <div style="margin-bottom:10px;">
+        <label for="authLoginEmail">Email (misma cuenta de MiLLM-Web)</label>
+        <input id="authLoginEmail" type="email" placeholder="tu@email.com" autocomplete="username" />
+      </div>
+      <div style="margin-bottom:12px;">
+        <label for="authLoginPass">Contraseña</label>
+        <input id="authLoginPass" type="password" placeholder="••••••••" autocomplete="current-password" />
+      </div>
+      <button class="primary" id="submitAuthLoginBtn" type="button" style="width:100%;">Iniciar sesión</button>
+    </div>
+
+    <div id="authPaneRegister" class="hidden">
+      <div style="margin-bottom:10px;">
+        <label for="authRegName">Nombre visible</label>
+        <input id="authRegName" placeholder="Tu nombre" />
+      </div>
+      <div style="margin-bottom:10px;">
+        <label for="authRegEmail">Email</label>
+        <input id="authRegEmail" type="email" placeholder="tu@email.com" />
+      </div>
+      <div style="margin-bottom:12px;">
+        <label for="authRegPass">Contraseña (mínimo 6 caracteres)</label>
+        <input id="authRegPass" type="password" placeholder="••••••••" />
+      </div>
+      <button class="primary" id="submitAuthRegBtn" type="button" style="width:100%;">Crear cuenta e ingresar</button>
+    </div>
+
+    <div id="authPaneGoogle" class="hidden">
+      <p class="status-line" style="margin:0 0 10px;">Si entrás con Google en MiLLM-Web, abrí el portal oficial y pegá tu token de sesión Firebase para vincular el ejecutable:</p>
+      <button class="secondary" id="startGoogleBrowserBtn" type="button" style="width:100%;margin-bottom:10px;">Abrir MiLLM-Web en el navegador</button>
+      <div style="margin-bottom:10px;">
+        <label for="authIdTokenInput">Token Firebase de vinculación</label>
+        <input id="authIdTokenInput" type="password" placeholder="Pegá el idToken acá..." autocomplete="off" />
+      </div>
+      <button class="primary" id="submitAuthTokenBtn" type="button" style="width:100%;">Vincular sesión</button>
+    </div>
+
+    <p class="status-line" id="authModalMsg" style="margin:10px 0 0;color:var(--warn);" aria-live="polite"></p>
+  </dialog>
 
   <script>
     const historyMsgs = [];
@@ -1351,20 +1675,305 @@
       btn.textContent = copied ? 'Carpeta copiada' : 'No se pudo copiar';
       setTimeout(() => { btn.textContent = prev; }, 2000);
     });
-    document.getElementById('bannerGoCopilotBtn').addEventListener('click', () => {
-      const tab = document.querySelector('.tab-btn[data-tab="copilot"]');
+    async function openLocalModelsFolder(btn) {
+      const prev = btn ? btn.textContent : '';
+      if (btn) btn.disabled = true;
+      try {
+        const resp = await fetch('/api/models/open-dir', { method: 'POST', headers: authOnlyHeaders() });
+        if (btn) btn.textContent = resp.ok ? 'Carpeta abierta' : 'Error al abrir';
+      } catch (_) {
+        if (btn) btn.textContent = 'Error al abrir';
+      } finally {
+        if (btn) setTimeout(() => { btn.disabled = false; btn.textContent = prev; }, 1800);
+      }
+    }
+
+    document.getElementById('openModelsDirBtn').addEventListener('click', (ev) => openLocalModelsFolder(ev.currentTarget));
+    document.getElementById('trainOpenFolderBtn').addEventListener('click', (ev) => openLocalModelsFolder(ev.currentTarget));
+    document.getElementById('topGoTrainBtn').addEventListener('click', () => {
+      const tab = document.querySelector('.tab-btn[data-tab="train"]');
+      if (tab) tab.click();
+    });
+    document.getElementById('bannerGoTrainBtn').addEventListener('click', () => {
+      const tab = document.querySelector('.tab-btn[data-tab="train"]');
       if (tab) tab.click();
     });
     document.getElementById('bannerGoModelsBtn').addEventListener('click', () => {
       const tab = document.querySelector('.tab-btn[data-tab="models"]');
       if (tab) tab.click();
     });
+
+    // ==================== AUTH FIREBASE + PANEL ENTRENAR + STEERING ====================
+    let currentAuth = { authenticated: false };
+    let currentBrowserNonce = null;
+    const authDialog = document.getElementById('authDialog');
+
+    function setAuthMode(mode) {
+      document.getElementById('authPaneLogin').classList.toggle('hidden', mode !== 'login');
+      document.getElementById('authPaneRegister').classList.toggle('hidden', mode !== 'register');
+      document.getElementById('authPaneGoogle').classList.toggle('hidden', mode !== 'google');
+      document.getElementById('authModalMsg').textContent = '';
+    }
+    document.querySelectorAll('[data-auth-mode]').forEach(b => {
+      b.addEventListener('click', () => setAuthMode(b.dataset.authMode));
+    });
+    function openAuthModal() {
+      setAuthMode('login');
+      if (authDialog.showModal) authDialog.showModal();
+      else authDialog.setAttribute('open', 'open');
+    }
+    function closeAuthModal() {
+      if (authDialog.close) authDialog.close();
+      else authDialog.removeAttribute('open');
+    }
+    document.getElementById('closeAuthDialogBtn').addEventListener('click', closeAuthModal);
+    document.getElementById('trainOpenAuthBtn').addEventListener('click', openAuthModal);
+    document.getElementById('sidebarAuthBtn').addEventListener('click', async () => {
+      if (currentAuth && currentAuth.authenticated) {
+        await fetch('/api/auth/logout', { method: 'POST', headers: authOnlyHeaders() });
+        await loadAuthAndTrainerOverview();
+      } else {
+        openAuthModal();
+      }
+    });
+
+    function renderAuthState(auth) {
+      currentAuth = auth || { authenticated: false };
+      const lbl = document.getElementById('sidebarAuthLabel');
+      const btn = document.getElementById('sidebarAuthBtn');
+      const gate = document.getElementById('trainAuthGate');
+      const body = document.getElementById('trainStudioBody');
+      if (currentAuth.authenticated) {
+        lbl.textContent = currentAuth.display_name || currentAuth.email || 'Sesión activa';
+        lbl.title = currentAuth.email || '';
+        btn.textContent = 'Salir';
+        gate.classList.add('hidden');
+        body.classList.remove('hidden');
+      } else {
+        lbl.textContent = 'Sin sesión iniciada';
+        lbl.title = '';
+        btn.textContent = 'Ingresar';
+        gate.classList.remove('hidden');
+        body.classList.add('hidden');
+      }
+    }
+
+    async function loadAuthAndTrainerOverview() {
+      try {
+        const resp = await fetch('/api/train/overview', { headers: authOnlyHeaders() });
+        const data = await resp.json();
+        if (!resp.ok) return;
+        renderAuthState(data.auth);
+        const ov = data.overview || {};
+        const models = ov.local_models || [];
+        document.getElementById('trainModelsSummary').innerHTML = models.length
+          ? models.map(m => `<code>${escapeHtml(m.name)}</code> (${m.size_mb} MB)`).join(' · ')
+          : 'Aún no tenés archivos .gguf o .safetensors en tu carpeta local.';
+        document.getElementById('trLocalModelsDatalist').innerHTML = models
+          .map(m => `<option value="${escapeHtml(m.name)}"></option>`).join('');
+
+        const hw = ov.hardware || {};
+        document.getElementById('trainHwTierBadge').textContent = hw.profile_tier || 'PC';
+        const ramGb = hw.total_ram_mb ? (hw.total_ram_mb / 1024).toFixed(1) + ' GB RAM' : 'RAM N/D';
+        document.getElementById('trainHwSummary').textContent =
+          `${ramGb} · ${hw.cpu_cores || '?'} hilos · Python=${ov.local_python_detected ? 'Sí' : 'No'} · GPU CUDA local=${ov.local_torch_cuda_detected ? 'Sí' : 'No (usar Colab GPU)'}`;
+
+        const tplBox = document.getElementById('trainDomainTemplates');
+        if (tplBox && !tplBox.children.length && (ov.domain_templates || []).length) {
+          tplBox.innerHTML = ov.domain_templates.map(t =>
+            `<button class="secondary btn-sm" type="button" data-tpl-prompt="${escapeHtml(t.prompt_example)}">${escapeHtml(t.title)}</button>`
+          ).join('');
+          tplBox.querySelectorAll('[data-tpl-prompt]').forEach(b => {
+            b.addEventListener('click', () => {
+              document.getElementById('trGoalPrompt').value = b.dataset.tplPrompt;
+            });
+          });
+        }
+
+        const runs = ov.recent_runs || [];
+        document.getElementById('trainRunsTable').innerHTML = runs.length
+          ? runs.map(r => `<tr><td><code>${escapeHtml(r.run_id)}</code></td><td>${escapeHtml(r.preset)}</td><td>${escapeHtml(r.backend)}</td><td><span class="badge ok">${escapeHtml(r.status)}</span></td></tr>`).join('')
+          : '<tr><td colspan="4">Todavía no creaste corridas en esta carpeta.</td></tr>';
+      } catch (_) {}
+    }
+
+    document.getElementById('submitAuthLoginBtn').addEventListener('click', async () => {
+      const msg = document.getElementById('authModalMsg');
+      msg.textContent = 'Verificando cuenta...';
+      const resp = await fetch('/api/auth/login-email', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          email: document.getElementById('authLoginEmail').value.trim(),
+          password: document.getElementById('authLoginPass').value
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        msg.textContent = (data.error && data.error.message) || 'No se pudo iniciar sesión.';
+        return;
+      }
+      document.getElementById('authLoginPass').value = '';
+      closeAuthModal();
+      await loadAuthAndTrainerOverview();
+    });
+
+    document.getElementById('submitAuthRegBtn').addEventListener('click', async () => {
+      const msg = document.getElementById('authModalMsg');
+      msg.textContent = 'Creando cuenta...';
+      const resp = await fetch('/api/auth/register-email', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          display_name: document.getElementById('authRegName').value.trim() || null,
+          email: document.getElementById('authRegEmail').value.trim(),
+          password: document.getElementById('authRegPass').value
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        msg.textContent = (data.error && data.error.message) || 'No se pudo crear la cuenta.';
+        return;
+      }
+      document.getElementById('authRegPass').value = '';
+      closeAuthModal();
+      await loadAuthAndTrainerOverview();
+    });
+
+    document.getElementById('startGoogleBrowserBtn').addEventListener('click', async () => {
+      const resp = await fetch('/api/auth/browser-start', { method: 'POST', headers: authOnlyHeaders() });
+      const data = await resp.json();
+      currentBrowserNonce = data.nonce || null;
+      if (data.web_login_url) window.open(data.web_login_url, '_blank', 'noopener');
+    });
+
+    document.getElementById('submitAuthTokenBtn').addEventListener('click', async () => {
+      const msg = document.getElementById('authModalMsg');
+      const resp = await fetch('/api/auth/login-token', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          id_token: document.getElementById('authIdTokenInput').value.trim(),
+          nonce: currentBrowserNonce
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        msg.textContent = (data.error && data.error.message) || 'Token inválido.';
+        return;
+      }
+      document.getElementById('authIdTokenInput').value = '';
+      closeAuthModal();
+      await loadAuthAndTrainerOverview();
+    });
+
+    function syncTrainOriginVisibility() {
+      const fromEx = document.getElementById('trOrigin').value === 'from_existing';
+      document.getElementById('trExistingBox').classList.toggle('hidden', !fromEx);
+      document.getElementById('trScratchBox').classList.toggle('hidden', fromEx);
+      const exp = document.getElementById('trExpansion').value;
+      document.getElementById('trAddedParamsCol').classList.toggle('hidden', exp !== 'block_expansion');
+      document.getElementById('trExpertsCol').classList.toggle('hidden', exp !== 'moe_upcycling');
+    }
+    document.getElementById('trOrigin').addEventListener('change', syncTrainOriginVisibility);
+    document.getElementById('trExpansion').addEventListener('change', syncTrainOriginVisibility);
+    document.querySelectorAll('[data-base-pick]').forEach(b => {
+      b.addEventListener('click', () => { document.getElementById('trBaseModel').value = b.dataset.basePick; });
+    });
+
+    document.getElementById('runCreateTrainBtn').addEventListener('click', async () => {
+      const msgEl = document.getElementById('trainCreateMsg');
+      msgEl.textContent = 'Preparando arquitectura, dataset y manifiesto...';
+      const resp = await fetch('/api/train/create', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          project_name: document.getElementById('trProjectName').value.trim(),
+          goal_prompt: document.getElementById('trGoalPrompt').value.trim(),
+          origin: document.getElementById('trOrigin').value,
+          scratch_preset: document.getElementById('trScratchPreset').value,
+          base_model: document.getElementById('trBaseModel').value.trim(),
+          expansion: document.getElementById('trExpansion').value,
+          added_params_millions: parseInt(document.getElementById('trAddedMillions').value || '500', 10),
+          num_experts: parseInt(document.getElementById('trNumExperts').value || '4', 10),
+          compute_target: document.getElementById('trComputeTarget').value,
+          target_steps: parseInt(document.getElementById('trSteps').value || '1500', 10),
+          inline_corpus: document.getElementById('trInlineCorpus').value
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        msgEl.textContent = (data.error && data.error.message) || 'No se pudo preparar la corrida.';
+        return;
+      }
+      msgEl.textContent = 'Listo.';
+      const box = document.getElementById('trainResultBox');
+      box.classList.remove('hidden');
+      document.getElementById('trainResTitle').textContent =
+        `${data.base_summary} · Dominio: ${data.detected_domain} (~${data.estimated_total_params_millions}M params totales)`;
+      document.getElementById('trainResNote').textContent = `${data.local_note} · GPU sugerida: ${data.recommended_gpu}`;
+      document.getElementById('trainResCode').textContent = data.colab_cell_code;
+      document.getElementById('openColabTrainLink').href = data.colab_url;
+      await loadAuthAndTrainerOverview();
+    });
+
+    document.getElementById('copyTrainCellBtn').addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      const code = document.getElementById('trainResCode').textContent || '';
+      try { await navigator.clipboard.writeText(code); btn.textContent = 'Copiado'; } catch (_) {}
+      setTimeout(() => { btn.textContent = 'Copiar celda Colab'; }, 1600);
+    });
+
+    document.getElementById('btnBuildSteerPlan').addEventListener('click', async () => {
+      const resp = await fetch('/api/steer/plan', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          target_model: document.getElementById('stTargetModel').value.trim(),
+          preset: document.getElementById('stPreset').value,
+          alpha: parseFloat(document.getElementById('stAlpha').value || '1.0'),
+          rank: parseInt(document.getElementById('stRank').value || '2', 10),
+          use_heretic_cli: document.getElementById('stUseHereticCli').checked
+        })
+      });
+      const data = await resp.json();
+      document.getElementById('steerPlanOut').textContent = resp.ok
+        ? `# Motor: ${data.engine_label}\n${data.colab_cell_code}`
+        : JSON.stringify(data, null, 2);
+    });
+
+    document.getElementById('btnCopySteerCell').addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      const txt = document.getElementById('steerPlanOut').textContent || '';
+      try { await navigator.clipboard.writeText(txt); btn.textContent = 'Copiado'; } catch (_) {}
+      setTimeout(() => { btn.textContent = 'Copiar código'; }, 1600);
+    });
+
+    document.getElementById('btnRunLocalSteer').addEventListener('click', async () => {
+      const resp = await fetch('/api/steer/streaming', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          model: document.getElementById('stLocalModel').value.trim(),
+          directions: document.getElementById('stLocalDirs').value.trim(),
+          out_name: document.getElementById('stLocalOut').value.trim(),
+          preset: document.getElementById('stPreset').value,
+          alpha: parseFloat(document.getElementById('stAlpha').value || '1.0'),
+          out_dtype: 'f16'
+        })
+      });
+      document.getElementById('steerLocalOut').textContent = JSON.stringify(await resp.json(), null, 2);
+      loadHealthAndModels();
+    });
+
     document.getElementById('refreshModelsBtn').addEventListener('click', loadHealthAndModels);
     document.getElementById('refreshMetricsBtn').addEventListener('click', loadMetrics);
+    syncTrainOriginVisibility();
     loadHealthAndModels();
     loadMetrics();
     loadKeys();
     loadCopilotStatus();
+    loadAuthAndTrainerOverview();
   </script>
 </body>
 </html>
