@@ -1321,6 +1321,11 @@ async fn api_train_create_handler(
             "train_create_failed",
             &err.to_string(),
         ),
+        Err(err) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "train_task_failed",
+            &err.to_string(),
+        ),
     }
 }
 

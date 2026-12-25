@@ -27,7 +27,7 @@ use thiserror::Error;
 
 use crate::compute::{ComputeBackend, OFFICIAL_COLAB_NOTEBOOK_URL, TrainingRunRequest};
 use crate::copilot::tools::{detect_hardware, HardwareProfile};
-use crate::models::{scan_models_dir, LocalModelEntry};
+use crate::models::{scan_models_dir, ModelFileEntry};
 use crate::runs::{RunEvent, RunManifest, RunStore};
 
 #[derive(Debug, Error)]
@@ -116,7 +116,7 @@ pub struct TrainerOverview {
     pub hardware: HardwareProfile,
     pub local_python_detected: bool,
     pub local_torch_cuda_detected: bool,
-    pub local_models: Vec<LocalModelEntry>,
+    pub local_models: Vec<ModelFileEntry>,
     pub recent_runs: Vec<RunManifest>,
     pub domain_templates: Vec<DomainTemplate>,
 }
@@ -268,6 +268,7 @@ fn estimate_base_params_millions(origin: TrainOrigin, scratch_preset: &str, base
             "150m" => 149,
             "250m" => 247,
             "300m" => 303,
+            "500m" => 501,
             _ => 86,
         },
         TrainOrigin::FromExisting => {
