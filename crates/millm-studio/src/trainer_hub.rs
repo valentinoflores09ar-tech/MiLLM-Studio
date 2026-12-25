@@ -228,7 +228,7 @@ fn list_recent_runs(runs: &RunStore, max_items: usize) -> Vec<RunManifest> {
             out.push(m);
         }
     }
-    out.sort_by(|a, b| b.created_unix.cmp(&a.created_unix));
+    out.sort_by_key(|a| std::cmp::Reverse(a.created_unix));
     out.truncate(max_items);
     out
 }

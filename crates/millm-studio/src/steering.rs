@@ -4,7 +4,7 @@
 //! Implementacion 100 % original (cero codigo copiado de proyectos AGPL):
 //! - Proyeccion ortogonal sobre las matrices que escriben al stream residual
 //!   (`attn.o_proj` / `self_attn.o_proj` y `mlp.down_proj` / `mlp.experts.*.down_proj`):
-//!     `W' = W - alpha * U * (U^T * W)`
+//!   `W' = W - alpha * U * (U^T * W)`
 //!   donde las columnas de `U` (`[hidden_size, rank]`) se ortonormalizan con Gram-Schmidt
 //!   modificado. Cuando `alpha = 1.0`, la proyeccion elimina exactamente el subespacio de
 //!   rechazo o estilo (`U^T * W' * x = 0` para todo `x`).
@@ -335,10 +335,13 @@ fn encode_st_bytes(vals: &[f32], out_dtype: OutDtype) -> Vec<u8> {
     }
 }
 
+type DirectionBasis = Vec<Vec<f32>>;
+type LoadedDirections = (HashMap<usize, DirectionBasis>, Option<DirectionBasis>);
+
 fn load_directions_bundle(
     directions_path: &Path,
     expected_hidden: usize,
-) -> Result<(HashMap<usize, Vec<Vec<f32>>>, Option<Vec<Vec<f32>>>), SteerError> {
+) -> Result<LoadedDirections, SteerError> {
     let file = File::open(directions_path)?;
     // SAFETY: mapeo de solo lectura sobre archivo local de vectores de direccion.
     let mmap = unsafe { Mmap::map(&file)? };
