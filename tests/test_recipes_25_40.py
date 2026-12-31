@@ -27,9 +27,9 @@ class TestExpandedTrainingScripts25To40(unittest.TestCase):
         scripts = sorted(
             os.path.basename(p) for p in glob.glob(os.path.join(SCRIPTS_DIR, "[0-9][0-9]_*.py"))
         )
-        self.assertEqual(len(scripts), 50, f"Se esperaban 50 recetas, encontradas: {scripts}")
+        self.assertEqual(len(scripts), 51, f"Se esperaban 51 recetas, encontradas: {scripts}")
         prefixes = [name[:2] for name in scripts]
-        self.assertEqual(prefixes, [f"{i:02d}" for i in range(1, 51)])
+        self.assertEqual(prefixes, [f"{i:02d}" for i in range(1, 52)])
 
     def test_recipe_26_curriculum_disjoint_heldout_and_dry_run_clean(self):
         script = os.path.join(SCRIPTS_DIR, "26_datos_curriculum_estrecho_es.py")

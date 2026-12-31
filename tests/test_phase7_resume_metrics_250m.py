@@ -323,7 +323,7 @@ class TestNotebook250mAndGate(unittest.TestCase):
     def test_notebook_mode_250m_cells(self):
         nb = _load_notebook()
         cfg = "".join(_cell(nb, "sec5-config-code")["source"])
-        self.assertIn('["53m", "150m", "250m", "300m", "500m"]', cfg)
+        self.assertIn('["53m", "150m", "250m", "300m", "500m", "chess_50m"]', cfg)
         self.assertIn("TARGET_STEPS_250M = 5000", cfg)
         self.assertIn('"/content/mi_llm_250m"', cfg)
         self.assertIn('"millm-es-250m-reason"', cfg)
@@ -439,11 +439,17 @@ class TestNotebook250mAndGate(unittest.TestCase):
 
     def test_benchmark_reports_rubric_and_code_rates(self):
         items = benchmark.load_golden_prompts()
-        self.assertEqual(len(items), 30)
+        self.assertEqual(len(items), 36)
         categories = {item["category"] for item in items}
         self.assertEqual(
             categories,
-            {"identidad_y_chat", "codigo_python", "razonamiento_y_logica", "conocimiento_es"},
+            {
+                "identidad_y_chat",
+                "codigo_python",
+                "razonamiento_y_logica",
+                "conocimiento_es",
+                "seguridad_y_criterio",
+            },
         )
 
 

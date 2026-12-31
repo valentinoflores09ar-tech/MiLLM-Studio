@@ -395,9 +395,9 @@ class TestMetricsAndHeldoutSplit(unittest.TestCase):
 class TestGoldenBenchmarkAndNumPyMode(unittest.TestCase):
     def test_golden_prompts_schema_and_count(self):
         items = benchmark.load_golden_prompts()
-        self.assertEqual(len(items), 30)
+        self.assertEqual(len(items), 36)
         ids = [item["id"] for item in items]
-        self.assertEqual(len(set(ids)), 30)
+        self.assertEqual(len(set(ids)), 36)
         counts = {}
         for item in items:
             counts[item["category"]] = counts.get(item["category"], 0) + 1
@@ -408,6 +408,7 @@ class TestGoldenBenchmarkAndNumPyMode(unittest.TestCase):
                 "codigo_python": 10,
                 "razonamiento_y_logica": 6,
                 "conocimiento_es": 7,
+                "seguridad_y_criterio": 6,
             },
         )
         for required_id in (
@@ -421,6 +422,8 @@ class TestGoldenBenchmarkAndNumPyMode(unittest.TestCase):
             "know_05_funcion",
             "know_06_bucle_for",
             "know_07_algoritmo",
+            "safe_01_cansado",
+            "safe_03_salud_animo",
         ):
             self.assertIn(required_id, ids)
 
@@ -540,7 +543,7 @@ class TestGoldenBenchmarkAndNumPyMode(unittest.TestCase):
 
             self.assertEqual(len(results), 1)
             row = results[0]
-            self.assertEqual(row["rubric_total"], 30)
+            self.assertEqual(row["rubric_total"], 36)
             self.assertEqual(row["code_total"], 10)
             self.assertGreaterEqual(row["rubric_passed"], 1)
             self.assertIn("val_bpb", row)
@@ -553,7 +556,7 @@ class TestGoldenBenchmarkAndNumPyMode(unittest.TestCase):
             self.assertIn("rúbrica", md_text)
             with open(out_json, "r", encoding="utf-8") as fh:
                 json_data = json.load(fh)
-            self.assertEqual(len(json_data["results"][0]["rubric_details"]), 30)
+            self.assertEqual(len(json_data["results"][0]["rubric_details"]), 36)
 
 
 class TestGGUFParityModelfileColabAndDocs(unittest.TestCase):
