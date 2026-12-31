@@ -39,6 +39,8 @@ Presupuestos de referencia (`MiLLM` GQA + SwiGLU + QK-Norm + embeddings comparti
 | `120m` | `768` / `16` / `12:4` / `2304` / `1024` | `122,710,784` | `~124 MB` | `~2.45B` | A100 / L4 (`bf16` + `--grad_checkpoint`) |
 | `150m` | `896` / `16` / `14:2` / `2432` / `1024` | `148,667,264` | `~150 MB` | `~2.97B` | A100 / L4 (`bf16` + `--grad_checkpoint`) |
 | `250m` | `1024` / `19` / `16:4` / `2816` / `2048` | `247,534,592` | `~243 MB` | `~4.95B` | A100 (`bf16` + `--grad_checkpoint` + Drive) |
+| `500m` | `1280` / `26` / `20:4` / `3584` / `2048` | `501,093,888` | `~507 MB` (`q4_0 ~277 MB`) | `~10B` (multi-shard) | A100 (`bf16` + `--profile v3` + `--shard_mb 256`) |
+| `chess_50m` | `640` / `10` / `10:2` / `1728` / `512` (vocab `2048` UCI) | `~44.3M` | `~48 MB` (`.mia ultra ~15-22 MB`) | Lichess CC0 `Elo>=1800` | T4 / L4 / A100 (`python-chess` validado) |
 
 ## Paso 2: Flujo operativo en Colab Pro (PowerShell 5.1)
 

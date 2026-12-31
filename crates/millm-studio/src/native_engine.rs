@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime};
 
+use half::f16;
 use millm_tokenizer::BpeTokenizer;
 
 use crate::engine::{
@@ -478,56 +479,191 @@ fn bind_vector(gguf: &GgufFile, name: &str, len: usize) -> Result<Vec<f32>, Engi
     Ok(out)
 }
 
+const KV_CHUNK_POSITIONS: usize = 128;
+
+#[derive(Debug)]
+struct KvChunk {
+    positions: usize,
+    k: Vec<i8>,
+    v: Vec<i8>,
+    k_scales: Vec<f16>,
+    v_scales: Vec<f16>,
+}
+
+/// Cache KV dinamico por chunks de `128` posiciones con cuantizacion simetrica
+/// `i8` por cabeza y escala `f16` (~4x menos RAM que `f32` prealocado).
+#[derive(Debug)]
 pub struct KvCache {
     layers: usize,
     max_len: usize,
+    n_kv_heads: usize,
+    head_dim: usize,
     kv_dim: usize,
-    k: Vec<f32>,
-    v: Vec<f32>,
+    allocated_len: usize,
+    chunks: Vec<KvChunk>,
+}
+
+#[inline]
+fn quantize_head_i8(src: &[f32], dst: &mut [i8]) -> f16 {
+    let mut amax = 0.0f32;
+    for &v in src {
+        let a = v.abs();
+        if a > amax {
+            amax = a;
+        }
+    }
+    if amax == 0.0 || !amax.is_finite() {
+        dst.fill(0);
+        return f16::ZERO;
+    }
+    let scale = f16::from_f32(amax / 127.0);
+    let scale_f32 = scale.to_f32();
+    if scale_f32 == 0.0 || !scale_f32.is_finite() {
+        dst.fill(0);
+        return f16::ZERO;
+    }
+    let inv = 1.0 / scale_f32;
+    for (slot, &v) in dst.iter_mut().zip(src.iter()) {
+        *slot = (v * inv).round().clamp(-127.0, 127.0) as i8;
+    }
+    scale
 }
 
 impl KvCache {
-    fn new(layers: usize, max_len: usize, kv_dim: usize) -> Result<Self, EngineError> {
+    fn new(
+        layers: usize,
+        max_len: usize,
+        n_kv_heads: usize,
+        head_dim: usize,
+    ) -> Result<Self, EngineError> {
+        let kv_dim = n_kv_heads
+            .checked_mul(head_dim)
+            .ok_or_else(|| EngineError::Runtime("KV-cache: dimensiones desbordadas".to_string()))?;
         let total = layers
             .checked_mul(max_len)
             .and_then(|x| x.checked_mul(kv_dim))
             .ok_or_else(|| EngineError::Runtime("KV-cache: dimensiones desbordadas".to_string()))?;
         if total > 256 * 1024 * 1024 {
             return Err(EngineError::Runtime(format!(
-                "KV-cache demasiado grande ({total} floats); reduce max_tokens o usa un modelo mas chico"
+                "KV-cache demasiado grande ({total} elementos); reduce max_tokens o usa un modelo mas chico"
             )));
         }
         Ok(Self {
             layers,
             max_len,
+            n_kv_heads,
+            head_dim,
             kv_dim,
-            k: vec![0.0; total],
-            v: vec![0.0; total],
+            allocated_len: 0,
+            chunks: Vec::new(),
         })
     }
 
-    #[inline]
-    fn offset(&self, layer: usize, pos: usize) -> usize {
-        (layer * self.max_len + pos) * self.kv_dim
+    /// Posiciones actualmente reservadas en RAM (crece en chunks de 128).
+    pub fn allocated_len(&self) -> usize {
+        self.allocated_len
+    }
+
+    /// Cantidad de chunks actualmente reservados.
+    pub fn chunk_count(&self) -> usize {
+        self.chunks.len()
+    }
+
+    /// Capacidad maxima logica permitida.
+    pub fn max_len(&self) -> usize {
+        self.max_len
+    }
+
+    /// Bytes de datos + escalas actualmente reservados por el KV-cache.
+    pub fn allocated_bytes(&self) -> usize {
+        self.chunks
+            .iter()
+            .map(|c| c.k.len() + c.v.len() + (c.k_scales.len() + c.v_scales.len()) * 2)
+            .sum()
+    }
+
+    fn ensure_capacity(&mut self, required_len: usize) -> Result<(), EngineError> {
+        if required_len > self.max_len {
+            return Err(EngineError::Runtime(format!(
+                "KV-cache: posicion requerida {required_len} excede max_len {}",
+                self.max_len
+            )));
+        }
+        while self.allocated_len < required_len {
+            let positions = KV_CHUNK_POSITIONS.min(self.max_len - self.allocated_len);
+            let data_len = self.layers * positions * self.kv_dim;
+            let scale_len = self.layers * positions * self.n_kv_heads;
+            self.chunks.push(KvChunk {
+                positions,
+                k: vec![0i8; data_len],
+                v: vec![0i8; data_len],
+                k_scales: vec![f16::ZERO; scale_len],
+                v_scales: vec![f16::ZERO; scale_len],
+            });
+            self.allocated_len += positions;
+        }
+        Ok(())
     }
 
     #[inline]
-    fn k_at(&self, layer: usize, pos: usize) -> &[f32] {
-        let off = self.offset(layer, pos);
-        &self.k[off..off + self.kv_dim]
+    fn write_kv(
+        &mut self,
+        layer: usize,
+        pos: usize,
+        k_row: &[f32],
+        v_row: &[f32],
+    ) -> Result<(), EngineError> {
+        self.ensure_capacity(pos + 1)?;
+        let chunk_idx = pos / KV_CHUNK_POSITIONS;
+        let local_pos = pos % KV_CHUNK_POSITIONS;
+        let chunk = &mut self.chunks[chunk_idx];
+        let base_slot = layer * chunk.positions + local_pos;
+        let data_off = base_slot * self.kv_dim;
+        let scale_off = base_slot * self.n_kv_heads;
+        for h in 0..self.n_kv_heads {
+            let h_src = h * self.head_dim..(h + 1) * self.head_dim;
+            let h_dst = data_off + h * self.head_dim..data_off + (h + 1) * self.head_dim;
+            chunk.k_scales[scale_off + h] =
+                quantize_head_i8(&k_row[h_src.clone()], &mut chunk.k[h_dst.clone()]);
+            chunk.v_scales[scale_off + h] = quantize_head_i8(&v_row[h_src], &mut chunk.v[h_dst]);
+        }
+        Ok(())
     }
 
     #[inline]
-    fn v_at(&self, layer: usize, pos: usize) -> &[f32] {
-        let off = self.offset(layer, pos);
-        &self.v[off..off + self.kv_dim]
+    fn dot_q_k_head(&self, layer: usize, pos: usize, head: usize, q_vec: &[f32]) -> f32 {
+        let chunk = &self.chunks[pos / KV_CHUNK_POSITIONS];
+        let local_pos = pos % KV_CHUNK_POSITIONS;
+        let base_slot = layer * chunk.positions + local_pos;
+        let head_off = base_slot * self.kv_dim + head * self.head_dim;
+        let scale = chunk.k_scales[base_slot * self.n_kv_heads + head].to_f32();
+        let k_slice = &chunk.k[head_off..head_off + self.head_dim];
+        let mut sum = 0.0f32;
+        for (&q, &kq) in q_vec.iter().zip(k_slice.iter()) {
+            sum += q * (kq as f32);
+        }
+        sum * scale
     }
 
     #[inline]
-    fn write_kv(&mut self, layer: usize, pos: usize, k_row: &[f32], v_row: &[f32]) {
-        let off = self.offset(layer, pos);
-        self.k[off..off + self.kv_dim].copy_from_slice(k_row);
-        self.v[off..off + self.kv_dim].copy_from_slice(v_row);
+    fn add_weighted_v_head(
+        &self,
+        layer: usize,
+        pos: usize,
+        head: usize,
+        weight: f32,
+        out: &mut [f32],
+    ) {
+        let chunk = &self.chunks[pos / KV_CHUNK_POSITIONS];
+        let local_pos = pos % KV_CHUNK_POSITIONS;
+        let base_slot = layer * chunk.positions + local_pos;
+        let head_off = base_slot * self.kv_dim + head * self.head_dim;
+        let scale = chunk.v_scales[base_slot * self.n_kv_heads + head].to_f32();
+        let ws = weight * scale;
+        let v_slice = &chunk.v[head_off..head_off + self.head_dim];
+        for (dst, &vq) in out.iter_mut().zip(v_slice.iter()) {
+            *dst += ws * (vq as f32);
+        }
     }
 }
 
@@ -774,10 +910,15 @@ impl NativeModel {
         }
     }
 
-    /// Crea un KV-cache vacio con capacidad para `max_len` posiciones.
+    /// Crea un KV-cache dinamico con capacidad logica para `max_len` posiciones
+    /// (reserva memoria bajo demanda en chunks de `128` posiciones cuantizadas a `i8`).
     pub fn new_cache(&self, max_len: usize) -> Result<KvCache, EngineError> {
-        let kv_dim = self.config.head_count_kv * self.config.head_dim;
-        KvCache::new(self.layers.len(), max_len, kv_dim)
+        KvCache::new(
+            self.layers.len(),
+            max_len,
+            self.config.head_count_kv,
+            self.config.head_dim,
+        )
     }
 
     /// Forward autorregresivo con KV-cache. Procesa `token_ids` a partir de
@@ -812,11 +953,16 @@ impl NativeModel {
         let kv_dim = n_kv * head_dim;
         let ffn = cfg.feed_forward_length;
         let n_rep = n_heads / n_kv;
-        if cache.layers != self.layers.len() || cache.kv_dim != kv_dim {
+        if cache.layers != self.layers.len()
+            || cache.kv_dim != kv_dim
+            || cache.n_kv_heads != n_kv
+            || cache.head_dim != head_dim
+        {
             return Err(EngineError::Runtime(
                 "KV-cache incompatible con el modelo cargado".to_string(),
             ));
         }
+        cache.ensure_capacity(end_pos)?;
 
         // Embeddings (lookup de filas de token_embd.weight).
         let mut x = vec![0f32; seq_len * hidden];
@@ -880,13 +1026,13 @@ impl NativeModel {
                     let off = t * kv_dim + h * head_dim;
                     self.apply_rope(&mut k_buf[off..off + head_dim], pos);
                 }
-                // Guardar K/V en cache (V no lleva RoPE ni QK-Norm).
+                // Guardar K/V cuantizados por cabeza en cache (V no lleva RoPE ni QK-Norm).
                 cache.write_kv(
                     layer_idx,
                     pos,
                     &k_buf[t * kv_dim..(t + 1) * kv_dim],
                     &v_buf[t * kv_dim..(t + 1) * kv_dim],
-                );
+                )?;
             }
 
             // Atencion causal GQA para cada token de la secuencia.
@@ -898,12 +1044,7 @@ impl NativeModel {
                     let q_off = t * q_dim + hq * head_dim;
                     let q_vec = &q_buf[q_off..q_off + head_dim];
                     for (kp, slot) in scores[..kv_len].iter_mut().enumerate() {
-                        let k_vec =
-                            &cache.k_at(layer_idx, kp)[hkv * head_dim..(hkv + 1) * head_dim];
-                        let mut dot = 0.0f32;
-                        for d in 0..head_dim {
-                            dot += q_vec[d] * k_vec[d];
-                        }
+                        let dot = cache.dot_q_k_head(layer_idx, kp, hkv, q_vec);
                         *slot = dot * inv_sqrt_d;
                     }
                     let mut max_s = f32::NEG_INFINITY;
@@ -930,11 +1071,7 @@ impl NativeModel {
                         if w == 0.0 {
                             continue;
                         }
-                        let v_vec =
-                            &cache.v_at(layer_idx, kp)[hkv * head_dim..(hkv + 1) * head_dim];
-                        for d in 0..head_dim {
-                            out_slice[d] += w * v_vec[d];
-                        }
+                        cache.add_weighted_v_head(layer_idx, kp, hkv, w, out_slice);
                     }
                 }
             }
@@ -1318,5 +1455,107 @@ impl InferenceBackend for AutoBackend {
             }
             Err(err) => Err(err),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kv_cache_grows_in_128_pos_chunks_and_matches_f32_attention() {
+        let layers = 2usize;
+        let max_len = 300usize;
+        let n_kv_heads = 2usize;
+        let head_dim = 64usize;
+        let kv_dim = n_kv_heads * head_dim;
+
+        let mut cache = KvCache::new(layers, max_len, n_kv_heads, head_dim).unwrap();
+        assert_eq!(cache.allocated_len(), 0);
+        assert_eq!(cache.chunk_count(), 0);
+        assert_eq!(cache.allocated_bytes(), 0);
+
+        let full_f32_bytes = 2 * layers * max_len * kv_dim * std::mem::size_of::<f32>();
+
+        // Escribir posiciones 0..140 en la capa 0 cruza el limite de 128 y debe
+        // reservar exactamente 2 chunks (256 posiciones), sin reservar los 300.
+        let mut ref_k = Vec::new();
+        let mut ref_v = Vec::new();
+        for pos in 0..140usize {
+            let k_row: Vec<f32> = (0..kv_dim)
+                .map(|d| ((pos * 13 + d * 7) as f32 * 0.05).sin())
+                .collect();
+            let v_row: Vec<f32> = (0..kv_dim)
+                .map(|d| ((pos * 17 + d * 11) as f32 * 0.04).cos())
+                .collect();
+            cache.write_kv(0, pos, &k_row, &v_row).unwrap();
+            ref_k.push(k_row);
+            ref_v.push(v_row);
+        }
+        assert_eq!(cache.chunk_count(), 2);
+        assert_eq!(cache.allocated_len(), 256);
+
+        // Verificar ahorro de RAM (~4x respecto a f32 prealocado para la capacidad ocupada).
+        let f32_same_cap = 2 * layers * 256 * kv_dim * std::mem::size_of::<f32>();
+        let q_bytes = cache.allocated_bytes();
+        assert!(
+            q_bytes * 3 < f32_same_cap && q_bytes < full_f32_bytes / 3,
+            "ahorro insuficiente: q_bytes={q_bytes}, f32_same_cap={f32_same_cap}"
+        );
+
+        // Comparar score de atencion y salida ponderada de V contra referencia f32.
+        let head = 1usize;
+        let q_vec: Vec<f32> = (0..head_dim)
+            .map(|d| ((d * 23 + 3) as f32 * 0.07).sin() * 0.5)
+            .collect();
+        let inv_sqrt_d = 1.0f32 / (head_dim as f32).sqrt();
+        let mut scores_q = vec![0.0f32; 140];
+        let mut scores_f = vec![0.0f32; 140];
+        for pos in 0..140usize {
+            scores_q[pos] = cache.dot_q_k_head(0, pos, head, &q_vec) * inv_sqrt_d;
+            let k_ref = &ref_k[pos][head * head_dim..(head + 1) * head_dim];
+            let dot: f32 = q_vec.iter().zip(k_ref.iter()).map(|(q, k)| q * k).sum();
+            scores_f[pos] = dot * inv_sqrt_d;
+        }
+        let max_score_diff = scores_q
+            .iter()
+            .zip(scores_f.iter())
+            .fold(0.0f32, |acc, (a, b)| acc.max((a - b).abs()));
+        assert!(
+            max_score_diff < 5e-3,
+            "diferencia maxima de scores: {max_score_diff}"
+        );
+
+        let softmax = |src: &[f32]| -> Vec<f32> {
+            let m = src.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let exps: Vec<f32> = src.iter().map(|&s| (s - m).exp()).collect();
+            let sum: f32 = exps.iter().sum();
+            exps.into_iter().map(|e| e / sum).collect()
+        };
+        let wq = softmax(&scores_q);
+        let wf = softmax(&scores_f);
+        let mut out_q = vec![0.0f32; head_dim];
+        let mut out_f = vec![0.0f32; head_dim];
+        for pos in 0..140usize {
+            cache.add_weighted_v_head(0, pos, head, wq[pos], &mut out_q);
+            let v_ref = &ref_v[pos][head * head_dim..(head + 1) * head_dim];
+            for (dst, &v) in out_f.iter_mut().zip(v_ref.iter()) {
+                *dst += wf[pos] * v;
+            }
+        }
+        let max_out_diff = out_q
+            .iter()
+            .zip(out_f.iter())
+            .fold(0.0f32, |acc, (a, b)| acc.max((a - b).abs()));
+        assert!(
+            max_out_diff < 5e-3,
+            "diferencia maxima de salida de atencion: {max_out_diff}"
+        );
+
+        // El ultimo chunk queda acotado a `max_len` (300 = 128 + 128 + 44).
+        cache.ensure_capacity(300).unwrap();
+        assert_eq!(cache.chunk_count(), 3);
+        assert_eq!(cache.allocated_len(), 300);
+        assert!(cache.ensure_capacity(301).is_err());
     }
 }

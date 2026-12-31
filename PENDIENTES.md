@@ -1,7 +1,7 @@
 # Pendientes — MiLLM-Studio
 
-- **Fecha:** 2026-12-22 (actualizado tras ronda 300M + Copiloto BYOK + Build-All Colab)
-- **Lo escribió:** DeepSeek V4.1 Flash 1214 (proveedor `deepseek`, vía OpenCode)
+- **Fecha:** 2026-12-31 (actualizado tras Phase 1B `v2.2.0`: optimizaciones Rust + limpieza temporal)
+- **Lo escribió:** DeepSeek V4.1 Flash 1214 (actualizado por Antigravity en Phase 1B)
 - **Índice general:** `C:\Users\valen\Desktop\MiLLM-PENDIENTES.md`
 - **Pendientes de la web:** `C:\Users\valen\Desktop\MiLLM-Web\PENDIENTES.md`
 - **Pendientes del navegador:** `C:\Users\valen\Desktop\MiLLM-browser\HANDOFF.md`
@@ -20,13 +20,15 @@
 
 ## Web del ejecutable y features
 
-- [x] **Copiloto BYOK (Etapas 1–2) + Pairing 6 dígitos + CORS seguro:** implementado en `crates/millm-studio/src/{secrets,pairing,runs,compute/,copilot/}`, cableado en `/api/copilot/*`, `/api/pairing/*`, `/api/hardware`, origen `https://millm-studio-web.web.app` habilitado, UI embebida actualizada, icono Windows `.ico` vía `build.rs` y tests offline en `tests/copilot_and_pairing.rs`. Pendiente correr `cargo fmt/clippy/test` en CI (`rust-release.yml`) o `notebooks/MiLLM_Build_All_Colab.ipynb`.
+- [x] **Copiloto BYOK (Etapas 1–2) + Pairing 6 dígitos + CORS seguro:** implementado en `crates/millm-studio/src/{secrets,pairing,runs,compute/,copilot/}`, cableado en `/api/copilot/*`, `/api/pairing/*`, `/api/hardware`, origen `https://millm-studio-web.web.app` habilitado, UI embebida actualizada, icono Windows `.ico` vía `build.rs` y tests offline en `tests/copilot_and_pairing.rs`.
+- [x] **Phase 1B `v2.2.0` (motor nativo Rust + Trainer Hub):** bump a `2.2.0` en `crates/millm-studio/Cargo.toml`, `rayon = "1.10"` para `matvec` paralelo (`rows >= 256`, tope `MILLM_THREADS` / `min(cores, 2)` en PCs `<= 2` núcleos o `<= 4 GB` / tope `4` por defecto), despacho runtime AVX2+FMA con fallback 4x-unrolled SSE2/scalar para CPUs sin AVX2 (Celeron J3060), `KvCache` dinámico por chunks de `128` posiciones con cuantización simétrica `i8` + escala `f16` por cabeza (~4x menos RAM) y caché TTL de `30 s` en `trainer_hub` (`build_trainer_overview_async`). Pendiente correr `cargo fmt/clippy/test` en CI (`rust-release.yml`) o `notebooks/MiLLM_Build_All_Colab.ipynb` (`cargo` no está instalado localmente).
 - [ ] **Dos webs separadas:** `crates/millm-studio/web/` (UI embebida del `.exe`) y `MiLLM-Web` (`https://millm-studio-web.web.app`). Decidir si se unifica visualmente más adelante.
 - [ ] **Etapa 3 — Drive OAuth PKCE & `.exe` en vivo con Firebase:** el binario Rust todavía no usa Firebase Auth ni Firestore ni Drive OAuth PKCE. Nunca subir API keys (`millm_sk_*`), claves de proveedores ni modelos/GGUF/checkpoints.
 
 ## Limpieza
 
-- [ ] **Temporales en la raíz:** `tmp_smoke_factory/`, `tmp_smoke_feedback/`, `Gemini_Generated_Image_*.jpeg`, `motivacion.txt`. Decidir si se borran o se mueven a `docs/`/`.gitignore`.
+- [x] **Temporales de smoke borrados:** `tmp_smoke_factory/` y `tmp_smoke_feedback/` eliminados (ya estaban ignorados por `tmp_smoke_*/` en `.gitignore`).
+- [ ] **Otros temporales en la raíz:** `Gemini_Generated_Image_*.jpeg`, `motivacion.txt`. Decidir si se borran o se mueven a `docs/`/`.gitignore`.
 - [ ] **Ícono/logo:** en `MiLLM-Studio\assets\` están los originales del logo (`logo-icon.png`, `logo.jpg`) que usa MiLLM-Web; no tocarlos sin avisar (son la copia de respaldo del logo viejo).
 
 ## Prioridad sugerida

@@ -152,7 +152,7 @@ Cifras exactas calculadas para `MiLLM` (`embeddings` compartidos con `lm_head`, 
 | **Estable** | Formatos seguros, GGUF, Evaluación y UI Local | `safetensors_io.py` (sin `pickle`), `export_gguf.py` (`f32`/`f16`/`q8_0`/`q4_0`, mapeo `qwen3`/`llama`, `--modelfile`, `--chunk_mb`), `tools/verify_gguf_parity.py`, `numpy_engine.py` (`fp32`/`int8`), `benchmark.py` (`--golden`), `chat_cli.py` (`/pensar`, `/debug`, ANSI Windows seguro), `web_ui.py` (`127.0.0.1:7860`), `tui_dashboard.py`. |
 | **Implementado** | Post-entrenamiento RL, Fusión BTM y Fase 4 | `train_dpo.py`, `train_grpo.py` + `grpo_tasks.py` (`40` tareas Python AST verificables), `train_reasoning.py` + `reasoning.py` (`<think>`), `merge_models.py` (`Linear`, `SLERP`, `Task Arithmetic`, `TIES`, `DARE-TIES`), **`SparseMoE`**, **`RoPE YaRN`** y **KV-cache `int8`** (`tests/test_phase4_moe_yarn.py` verdes; entrenamiento GPU completo de MoE/YaRN pendiente). |
 | **Implementado** | Data Factory y Datasets Propios (Fases 6b y 7) | `data_factory.py` (dedup exacto + MinHash/LSH, naturalidad ES con motivos, sintéticos verificados, follow-ups y reporte), `feedback_datasets.py` (ingesta Arena/SFT/DPO/messages/correcciones con prioridad, salidas `sft_propio_es.jsonl`/`dpo_propio_es.jsonl`/`code_propio_es.jsonl` y reporte sin texto crudo), CLI `data-factory` y `feedback-datasets`, recetas `43`–`45` (`tests/test_data_factory.py` y `tests/test_feedback_datasets.py` verdes; entrenamiento real de `44` requiere GPU). |
-| **Implementado (working tree)** | Workspace Rust (`v2.0` + Motor Nativo + Copiloto BYOK + Tokenizador) | `crates/millm-studio/` (motor nativo GGUF v3 `F32/F16/Q4_0/Q8_0` sin `llama.cpp`, Copiloto BYOK Etapas 1–2 OpenAI/Gemini con 🟢/🟡 confirmaciones y `ColabHandoffBackend`, Pairing 6 dígitos loopback, icono `.ico` embebido vía `build.rs`, `update_check`) y `crates/millm-tokenizer/` (BPE nativo). Listos para compilación multi-PC en `.github/workflows/rust-release.yml` y `notebooks/MiLLM_Build_All_Colab.ipynb`. |
+| **Implementado (working tree)** | Workspace Rust (`v2.2.0` + Motor Nativo + Copiloto BYOK + Tokenizador) | `crates/millm-studio/` (motor nativo GGUF v3 `F32/F16/Q4_0/Q8_0` con `rayon` + despacho AVX2/FMA y fallback portable 4x-unrolled, KV-cache `i8`+`f16` por chunks de `128`, Copiloto BYOK Etapas 1–2 OpenAI/Gemini con 🟢/🟡 confirmaciones y `ColabHandoffBackend`, caché TTL `30 s` en Trainer Hub, Pairing 6 dígitos loopback, icono `.ico` embebido vía `build.rs`, `update_check`) y `crates/millm-tokenizer/` (BPE nativo). Listos para compilación multi-PC en `.github/workflows/rust-release.yml` y `notebooks/MiLLM_Build_All_Colab.ipynb`. |
 
 ---
 
@@ -165,15 +165,16 @@ Como Windows en PCs de 4 GB de RAM no soporta compilar crates pesados localmente
 - `millm.exe` (**Windows x64 Portable sin AVX2** — compatible con CPUs antiguos `SSE3/SSSE3`, **Windows x64 AVX2**, y binario **Linux x64**).
 - `millm-tokenizer.exe` (tokenizador Byte-Level BPE 100 % independiente).
 
-### Lo que ya está implementado en Rust (`v2.0` working tree)
+### Lo que ya está implementado en Rust (`v2.2.0` working tree)
 
-1. **`crates/millm-studio/` — 6 subcomandos reales (`src/main.rs`) + motor nativo + Copiloto BYOK:**
-   - `millm serve`: servidor HTTP OpenAI compatible (`axum` + `rust-embed`) exponiendo `/health`, `/api/hardware`, `/v1/models`, `/v1/chat/completions` (JSON y SSE), `/api/copilot/*`, `/api/pairing/*` y `/api/update-check`, con filtro anti-DNS rebinding en `Host`/`Origin` (aceptando loopback + `https://millm-studio-web.web.app`) y cadena `AutoBackend`: **motor nativo Rust GGUF v3** → `llama-cli` fallback → vista previa.
-   - `millm generate`: inferencia 100 % nativa en Rust sobre `.gguf` (`F32`, `F16`, `Q4_0`, `Q8_0`, GQA, QK-Norm, RoPE linear, SwiGLU, KV-cache incremental, X-Ray por token), sin Python ni `llama.cpp`.
+1. **`crates/millm-studio/` — 7 subcomandos CLI reales (`src/main.rs`) + modo `desktop` por defecto + motor nativo + Copiloto BYOK:**
+   - `millm serve`: servidor HTTP OpenAI compatible (`axum` + `rust-embed`) exponiendo `/health`, `/api/hardware`, `/v1/models`, `/v1/chat/completions` (JSON y SSE), `/api/copilot/*`, `/api/pairing/*`, `/api/train/*` (overview con caché TTL `30 s`) y `/api/update-check`, con filtro anti-DNS rebinding en `Host`/`Origin` (aceptando loopback + `https://millm-studio-web.web.app`) y cadena `AutoBackend`: **motor nativo Rust GGUF v3** → `llama-cli` fallback → vista previa.
+   - `millm generate`: inferencia 100 % nativa en Rust sobre `.gguf` (`F32`, `F16`, `Q4_0`, `Q8_0`, GQA, QK-Norm, RoPE linear, SwiGLU, `matvec` paralelo con `rayon` + despacho AVX2/FMA y fallback 4x-unrolled sin AVX2, KV-cache dinámico en chunks de `128` posiciones cuantizado a `i8` + escala `f16` por cabeza, X-Ray por token), sin Python ni `llama.cpp`.
    - `millm merge`: **Merge BTM en *streaming*** usando `safetensors` + **`memmap2`**. Lee y mezcla tensor por tensor (`Linear`, `SLERP`, `Task Arithmetic`, `TIES`, `DARE-TIES`), manteniendo en RAM **un solo tensor por vez (`< 200 MB`)** — permitiendo fusionar modelos `120M–300M+` en PCs de 4 GB donde NumPy `fp32` haría OOM.
    - `millm models`: inventario de checkpoints locales (`.gguf` / `.safetensors`) con chequeo de ajuste a RAM del equipo.
    - `millm keygen`: generación de claves locales **`millm_sk_*`** almacenadas **únicamente como hash SHA-256** (verificación constante `subtle::ConstantTimeEq`).
    - `millm verify-sha256`: verificación de integridad con canonicalización anti-*path traversal*.
+   - `millm steer`: abliteración y *steering* direccional MIT en *streaming* (`< 200 MB` RAM) sobre checkpoints `.safetensors` usando bases de direcciones (`directions_*.safetensors`).
    - **Copiloto BYOK (Etapas 1–2) y Pairing loopback:** `secrets.rs` (Windows Credential Manager con `keyring` en Windows / almacén `0600` en Linux headless / `InMemorySecretStore` en tests; cero secretos en logs o respuestas), `copilot/` (adaptadores OpenAI-compatible y Gemini, herramientas 🟢 `inspect_hardware` multi-PC 4–64 GB RAM, `list_models`, `read_metrics`, `run_status` y 🟡 con token único de confirmación + TTL `prepare_training_run`, `build_dataset_from_files`, `merge_btm`, `export_and_quantize`, `open_colab_notebook`, defensa anti prompt-injection, máx. 8 pasos y presupuesto), `compute/colab_handoff.rs` (`run.json` + URL oficial de Colab sin `colab.exe`), `runs.rs` y `pairing.rs` (código de 6 dígitos TTL 5 min para vincular `MiLLM-Web` ↔ `millm.exe`).
    - **Icono Windows embebido (`build.rs`):** `winresource` incrusta `web/assets/favicon.ico` en `millm.exe` en compilaciones `windows-latest` (**Windows x64 Portable sin AVX2** para cualquier PC 64-bit, **Windows x64 AVX2**, y **Linux x64** + `SHA256SUMS.txt`).
    - **Web UI embebida (`crates/millm-studio/web/index.html`):** Chat + `<think>` colapsable + **X-Ray Inspector**, pestaña **Copiloto BYOK** con confirmaciones, **Split Compare** secuencial A vs B, **Modelos y Hardware** (auto-adaptado 4–64 GB), **Merge Streaming**, **Colab Sync**, **Vincular Web (Pairing)**, gestor de **API Keys** y botón **Buscar actualización**.
@@ -372,7 +373,7 @@ Carpeta con **50 scripts numerados** (`01_…` a `50_…`) más `_common.py`. Ca
 | 48 | `48_expandir_y_especializar_modelo_es.py` | **Expansión de parámetros y especialización (`millm_studio expand`)**: *Block Expansion* estilo Llama-Pro (`o_proj=0`, `down_proj=0`, identidad exacta sin olvido) o *Sparse MoE Upcycling* sobre modelos `MiLLM` locales o Hugging Face (`Qwen`, `Llama`) + dataset semilla de dominio. | `--base_model` (local `.safetensors`/`.pt` o ID HF) o `--mode scratch` | `<out_dir>/expanded_model.safetensors`, `domain_seed_sft.jsonl`, `expansion_report.json` | < 3 s CPU (NumPy local) / 1–3 min GPU (Qwen +500M a +2B) |
 | 49 | `49_steering_abliteracion_es.py` | **Abliteración Direccional Multi-Rango (ARA) y Steering sin entrenar (`millm_studio steer`, 100 % MIT)**: proyección ortogonal `W' = W - alpha * U * U^T * W` sobre `o_proj` y `down_proj` con presets `abliterate`, `anti_slop`, `anti_sycophancy`, `concise` y control de divergencia KL. | `--ckpt` local (NumPy sin PyTorch) o `--hf_model` (PyTorch/GPU) | Checkpoint abliterado + `directions_<preset>.safetensors` (compatible con `millm.exe steer`) | 2–15 s CPU (MiLLM) / 30–90 s Colab GPU (Qwen/Llama) |
 
-### Mapa y Orden Recomendado de Fusión (`1 → 47`)
+### Mapa y Orden Recomendado de Fusión (`1 → 50`)
 
 ```text
 base  (/content/mi_llm/out/millm_pretrain_fp16.pt)
@@ -451,7 +452,7 @@ MiLLM-Studio/
 │   └── verify_gguf_parity.py     # Verificación de paridad NumPy/.safetensors vs GGUF / llama.cpp
 ├── legacy/
 │   └── millm_core.py             # Núcleo histórico archivado (NO importar; ver nota debajo)
-├── training_scripts/             # 47 recetas numeradas (01..47) + _common.py
+├── training_scripts/             # 50 recetas numeradas (01..50) + _common.py
 ├── start_chat.bat / .sh          # Lanzadores chat terminal offline
 ├── start_web_ui.bat / .sh        # Lanzadores Web UI Python :7860
 ├── millm_studio/                 # Paquete Python principal (cli, model, muon, data_pipeline, data_factory, feedback_datasets, sft/dpo/grpo/reason, merge, export_gguf, numpy_engine...)
@@ -520,7 +521,7 @@ Consulta verificada contra la API de Hugging Face (`cardData.license`, `tags`) y
   author  = {Valentino and MiLLM-Studio Contributors},
   title   = {MiLLM-Studio: Plataforma modular desde cero en PyTorch y Rust para entrenar, evaluar, fusionar y ejecutar LLMs propios en español y código},
   year    = {2026},
-  version = {2.0.0},
+  version = {2.2.0},
   license = {MIT}
 }
 ```

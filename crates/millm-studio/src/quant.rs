@@ -10,7 +10,19 @@
 //! Las matrices se almacenan por filas (equivalente a `Linear(out, in)` de
 //! PyTorch): `rows = out_features`, `cols = in_features`.
 
+use std::sync::OnceLock;
+
 use half::f16;
+use rayon::prelude::*;
+
+#[cfg(target_arch = "x86_64")]
+use std::arch::x86_64::{
+    __m128i, __m256, _mm256_castps256_ps128, _mm256_cvtepi32_ps, _mm256_cvtepi8_epi32,
+    _mm256_cvtepu8_epi32, _mm256_extractf128_ps, _mm256_fmadd_ps, _mm256_loadu_ps,
+    _mm256_set1_epi32, _mm256_setzero_ps, _mm256_sub_epi32, _mm_add_ps, _mm_add_ss,
+    _mm_and_si128, _mm_cvtss_f32, _mm_loadl_epi64, _mm_loadu_si128, _mm_set1_epi8,
+    _mm_shuffle_ps, _mm_srli_epi16, _mm_unpackhi_epi64,
+};
 
 pub const GGML_TYPE_F32: u32 = 0;
 pub const GGML_TYPE_F16: u32 = 1;
@@ -20,6 +32,52 @@ pub const GGML_TYPE_Q8_0: u32 = 8;
 pub const QK: usize = 32;
 const Q8_0_BLOCK_BYTES: usize = 2 + 32;
 const Q4_0_BLOCK_BYTES: usize = 2 + 16;
+const PARALLEL_MATVEC_MIN_ROWS: usize = 256;
+const DEFAULT_MAX_THREADS: usize = 4;
+const LOW_RAM_THRESHOLD_MB: u64 = 4 * 1024;
+const MAX_CONFIGURED_THREADS: usize = 64;
+
+fn resolve_thread_count() -> usize {
+    if let Ok(raw) = std::env::var("MILLM_THREADS") {
+        if let Ok(n) = raw.trim().parse::<usize>() {
+            if n >= 1 {
+                return n.min(MAX_CONFIGURED_THREADS);
+            }
+        }
+    }
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    let total_ram_mb = crate::copilot::tools::detect_hardware().total_ram_mb;
+    let is_constrained = cores <= 2 || total_ram_mb.is_some_and(|mb| mb <= LOW_RAM_THRESHOLD_MB);
+    if is_constrained {
+        cores.clamp(1, 2)
+    } else {
+        cores.clamp(1, DEFAULT_MAX_THREADS)
+    }
+}
+
+fn matvec_threads() -> usize {
+    static THREADS: OnceLock<usize> = OnceLock::new();
+    *THREADS.get_or_init(resolve_thread_count)
+}
+
+fn matvec_pool() -> &'static rayon::ThreadPool {
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = matvec_threads();
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("millm-mv-{i}"))
+            .build()
+            .unwrap_or_else(|_| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(1)
+                    .build()
+                    .expect("rayon pool con 1 hilo debe construirse")
+            })
+    })
+}
 
 pub fn type_name(ggml_type: u32) -> &'static str {
     match ggml_type {
@@ -205,6 +263,265 @@ pub fn dequantize(ggml_type: u32, bytes: &[u8], out: &mut [f32]) -> Result<(), S
     }
 }
 
+#[inline]
+fn dot_f32_unrolled(row: &[u8], x: &[f32]) -> f32 {
+    let (mut a0, mut a1, mut a2, mut a3) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    let (x_chunks, x_rem) = x.as_chunks::<4>();
+    let n_chunks = x_chunks.len();
+    for (ci, xv) in x_chunks.iter().enumerate() {
+        let base = ci * 16;
+        a0 += read_f32_le(&row[base..base + 4]) * xv[0];
+        a1 += read_f32_le(&row[base + 4..base + 8]) * xv[1];
+        a2 += read_f32_le(&row[base + 8..base + 12]) * xv[2];
+        a3 += read_f32_le(&row[base + 12..base + 16]) * xv[3];
+    }
+    let tail_base = n_chunks * 16;
+    for (j, &xv) in x_rem.iter().enumerate() {
+        let off = tail_base + j * 4;
+        a0 += read_f32_le(&row[off..off + 4]) * xv;
+    }
+    (a0 + a1) + (a2 + a3)
+}
+
+#[inline]
+fn dot_f16_unrolled(row: &[u8], x: &[f32]) -> f32 {
+    let (mut a0, mut a1, mut a2, mut a3) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    let (x_chunks, x_rem) = x.as_chunks::<4>();
+    let n_chunks = x_chunks.len();
+    for (ci, xv) in x_chunks.iter().enumerate() {
+        let base = ci * 8;
+        a0 += read_f16_le(&row[base..base + 2]) * xv[0];
+        a1 += read_f16_le(&row[base + 2..base + 4]) * xv[1];
+        a2 += read_f16_le(&row[base + 4..base + 6]) * xv[2];
+        a3 += read_f16_le(&row[base + 6..base + 8]) * xv[3];
+    }
+    let tail_base = n_chunks * 8;
+    for (j, &xv) in x_rem.iter().enumerate() {
+        let off = tail_base + j * 2;
+        a0 += read_f16_le(&row[off..off + 2]) * xv;
+    }
+    (a0 + a1) + (a2 + a3)
+}
+
+#[inline]
+fn dot_q8_0_unrolled(row: &[u8], x: &[f32]) -> f32 {
+    let mut acc = 0.0f32;
+    for (block, xb) in row
+        .as_chunks::<Q8_0_BLOCK_BYTES>()
+        .0
+        .iter()
+        .zip(x.as_chunks::<QK>().0.iter())
+    {
+        let d = read_f16_le(&block[0..2]);
+        let qs = &block[2..];
+        let (mut b0, mut b1, mut b2, mut b3) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        let mut i = 0usize;
+        while i < QK {
+            b0 += (qs[i] as i8) as f32 * xb[i];
+            b1 += (qs[i + 1] as i8) as f32 * xb[i + 1];
+            b2 += (qs[i + 2] as i8) as f32 * xb[i + 2];
+            b3 += (qs[i + 3] as i8) as f32 * xb[i + 3];
+            i += 4;
+        }
+        acc += d * ((b0 + b1) + (b2 + b3));
+    }
+    acc
+}
+
+#[inline]
+fn dot_q4_0_unrolled(row: &[u8], x: &[f32]) -> f32 {
+    let mut acc = 0.0f32;
+    for (block, xb) in row
+        .as_chunks::<Q4_0_BLOCK_BYTES>()
+        .0
+        .iter()
+        .zip(x.as_chunks::<QK>().0.iter())
+    {
+        let d = read_f16_le(&block[0..2]);
+        let qs = &block[2..];
+        let (mut b0, mut b1, mut b2, mut b3) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        let mut j = 0usize;
+        while j < 16 {
+            let byte0 = qs[j];
+            let byte1 = qs[j + 1];
+            let byte2 = qs[j + 2];
+            let byte3 = qs[j + 3];
+            b0 += ((byte0 & 0x0f) as i32 - 8) as f32 * xb[j]
+                + (((byte0 >> 4) & 0x0f) as i32 - 8) as f32 * xb[j + 16];
+            b1 += ((byte1 & 0x0f) as i32 - 8) as f32 * xb[j + 1]
+                + (((byte1 >> 4) & 0x0f) as i32 - 8) as f32 * xb[j + 17];
+            b2 += ((byte2 & 0x0f) as i32 - 8) as f32 * xb[j + 2]
+                + (((byte2 >> 4) & 0x0f) as i32 - 8) as f32 * xb[j + 18];
+            b3 += ((byte3 & 0x0f) as i32 - 8) as f32 * xb[j + 3]
+                + (((byte3 >> 4) & 0x0f) as i32 - 8) as f32 * xb[j + 19];
+            j += 4;
+        }
+        acc += d * ((b0 + b1) + (b2 + b3));
+    }
+    acc
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2", enable = "fma")]
+/// # Safety
+///
+/// The caller must ensure the CPU supports `avx2` and `fma`.
+unsafe fn hsum_m256(v: __m256) -> f32 {
+    let hi = _mm256_extractf128_ps(v, 1);
+    let lo = _mm256_castps256_ps128(v);
+    let sum128 = _mm_add_ps(lo, hi);
+    let shuf = _mm_shuffle_ps(sum128, sum128, 0b01_00_11_10);
+    let sums = _mm_add_ps(sum128, shuf);
+    let shuf2 = _mm_shuffle_ps(sums, sums, 0b00_00_00_01);
+    let sums2 = _mm_add_ss(sums, shuf2);
+    _mm_cvtss_f32(sums2)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2", enable = "fma")]
+/// # Safety
+///
+/// The caller must ensure:
+/// 1. The CPU supports `avx2` and `fma`.
+/// 2. `row.len() >= x.len() * 4`.
+unsafe fn dot_f32_avx2_fma(row: &[u8], x: &[f32]) -> f32 {
+    let cols = x.len();
+    let mut acc0 = _mm256_setzero_ps();
+    let mut acc1 = _mm256_setzero_ps();
+    let mut i = 0usize;
+    while i + 16 <= cols {
+        // SAFETY: `i + 16 <= cols` and `row.len() >= cols * 4`, so both 32-byte
+        // windows in `row` and `x` are in bounds; `_mm256_loadu_ps` allows unaligned loads.
+        let w0 = _mm256_loadu_ps(row[i * 4..].as_ptr().cast::<f32>());
+        let x0 = _mm256_loadu_ps(x[i..].as_ptr());
+        let w1 = _mm256_loadu_ps(row[(i + 8) * 4..].as_ptr().cast::<f32>());
+        let x1 = _mm256_loadu_ps(x[i + 8..].as_ptr());
+        acc0 = _mm256_fmadd_ps(w0, x0, acc0);
+        acc1 = _mm256_fmadd_ps(w1, x1, acc1);
+        i += 16;
+    }
+    if i + 8 <= cols {
+        // SAFETY: `i + 8 <= cols` and `row.len() >= cols * 4`, so the 32-byte window is in bounds.
+        let w = _mm256_loadu_ps(row[i * 4..].as_ptr().cast::<f32>());
+        let xv = _mm256_loadu_ps(x[i..].as_ptr());
+        acc0 = _mm256_fmadd_ps(w, xv, acc0);
+        i += 8;
+    }
+    let mut acc = hsum_m256(acc0) + hsum_m256(acc1);
+    while i < cols {
+        acc += read_f32_le(&row[i * 4..i * 4 + 4]) * x[i];
+        i += 1;
+    }
+    acc
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2", enable = "fma")]
+/// # Safety
+///
+/// The caller must ensure:
+/// 1. The CPU supports `avx2` and `fma`.
+/// 2. `row.len() >= x.len() * 2`.
+unsafe fn dot_f16_avx2_fma(row: &[u8], x: &[f32]) -> f32 {
+    let cols = x.len();
+    let mut acc = _mm256_setzero_ps();
+    let mut i = 0usize;
+    while i + 8 <= cols {
+        let mut wf = [0.0f32; 8];
+        let base = i * 2;
+        for (k, slot) in wf.iter_mut().enumerate() {
+            *slot = read_f16_le(&row[base + k * 2..base + k * 2 + 2]);
+        }
+        // SAFETY: `wf` holds 8 initialized `f32` values and `i + 8 <= cols == x.len()`.
+        let wv = _mm256_loadu_ps(wf.as_ptr());
+        let xv = _mm256_loadu_ps(x[i..].as_ptr());
+        acc = _mm256_fmadd_ps(wv, xv, acc);
+        i += 8;
+    }
+    let mut sum = hsum_m256(acc);
+    while i < cols {
+        sum += read_f16_le(&row[i * 2..i * 2 + 2]) * x[i];
+        i += 1;
+    }
+    sum
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2", enable = "fma")]
+/// # Safety
+///
+/// The caller must ensure:
+/// 1. The CPU supports `avx2` and `fma`.
+/// 2. `x.len()` is a multiple of `QK` and `row.len() >= (x.len() / QK) * Q8_0_BLOCK_BYTES`.
+unsafe fn dot_q8_0_avx2_fma(row: &[u8], x: &[f32]) -> f32 {
+    let mut acc = 0.0f32;
+    let need = (x.len() / QK) * Q8_0_BLOCK_BYTES;
+    for (block, xb) in row[..need]
+        .as_chunks::<Q8_0_BLOCK_BYTES>()
+        .0
+        .iter()
+        .zip(x.as_chunks::<QK>().0.iter())
+    {
+        let d = read_f16_le(&block[0..2]);
+        let qs = &block[2..];
+        let mut bacc = _mm256_setzero_ps();
+        for k in 0..4 {
+            let q_off = k * 8;
+            // SAFETY: `qs.len() == 32`, `xb.len() == 32`, and `q_off + 8 <= 32`;
+            // `_mm_loadl_epi64` and `_mm256_loadu_ps` accept unaligned pointers.
+            let q8 = _mm_loadl_epi64(qs[q_off..].as_ptr().cast::<__m128i>());
+            let qi32 = _mm256_cvtepi8_epi32(q8);
+            let qf32 = _mm256_cvtepi32_ps(qi32);
+            let xv = _mm256_loadu_ps(xb[q_off..].as_ptr());
+            bacc = _mm256_fmadd_ps(qf32, xv, bacc);
+        }
+        acc += d * hsum_m256(bacc);
+    }
+    acc
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2", enable = "fma")]
+/// # Safety
+///
+/// The caller must ensure:
+/// 1. The CPU supports `avx2` and `fma`.
+/// 2. `x.len()` is a multiple of `QK` and `row.len() >= (x.len() / QK) * Q4_0_BLOCK_BYTES`.
+unsafe fn dot_q4_0_avx2_fma(row: &[u8], x: &[f32]) -> f32 {
+    let mut acc = 0.0f32;
+    let mask_0f = _mm_set1_epi8(0x0f);
+    let bias_8 = _mm256_set1_epi32(8);
+    let need = (x.len() / QK) * Q4_0_BLOCK_BYTES;
+    for (block, xb) in row[..need]
+        .as_chunks::<Q4_0_BLOCK_BYTES>()
+        .0
+        .iter()
+        .zip(x.as_chunks::<QK>().0.iter())
+    {
+        let d = read_f16_le(&block[0..2]);
+        let qs = &block[2..];
+        // SAFETY: `qs.len() == 16` and `_mm_loadu_si128` allows unaligned 16-byte loads.
+        let raw = _mm_loadu_si128(qs.as_ptr().cast::<__m128i>());
+        let lo_bytes = _mm_and_si128(raw, mask_0f);
+        let hi_bytes = _mm_and_si128(_mm_srli_epi16(raw, 4), mask_0f);
+        let lo_hi = _mm_unpackhi_epi64(lo_bytes, lo_bytes);
+        let hi_hi = _mm_unpackhi_epi64(hi_bytes, hi_bytes);
+
+        let q0 = _mm256_cvtepi32_ps(_mm256_sub_epi32(_mm256_cvtepu8_epi32(lo_bytes), bias_8));
+        let q1 = _mm256_cvtepi32_ps(_mm256_sub_epi32(_mm256_cvtepu8_epi32(lo_hi), bias_8));
+        let q2 = _mm256_cvtepi32_ps(_mm256_sub_epi32(_mm256_cvtepu8_epi32(hi_bytes), bias_8));
+        let q3 = _mm256_cvtepi32_ps(_mm256_sub_epi32(_mm256_cvtepu8_epi32(hi_hi), bias_8));
+
+        // SAFETY: `xb.len() == 32`, so offsets 0, 8, 16, 24 each cover 8 in-bounds `f32` elements.
+        let mut bacc = _mm256_fmadd_ps(q0, _mm256_loadu_ps(xb[0..].as_ptr()), _mm256_setzero_ps());
+        bacc = _mm256_fmadd_ps(q1, _mm256_loadu_ps(xb[8..].as_ptr()), bacc);
+        bacc = _mm256_fmadd_ps(q2, _mm256_loadu_ps(xb[16..].as_ptr()), bacc);
+        bacc = _mm256_fmadd_ps(q3, _mm256_loadu_ps(xb[24..].as_ptr()), bacc);
+        acc += d * hsum_m256(bacc);
+    }
+    acc
+}
+
 /// Producto interno entre una fila de pesos cruda y un vector `x` de `cols` f32.
 #[inline]
 pub fn dot_row(ggml_type: u32, row: &[u8], x: &[f32]) -> Result<f32, String> {
@@ -214,21 +531,25 @@ pub fn dot_row(ggml_type: u32, row: &[u8], x: &[f32]) -> Result<f32, String> {
             if row.len() < cols * 4 {
                 return Err("F32: fila de pesos truncada".to_string());
             }
-            let mut acc = 0.0f32;
-            for (i, &xv) in x.iter().enumerate() {
-                acc += read_f32_le(&row[i * 4..i * 4 + 4]) * xv;
+            #[cfg(target_arch = "x86_64")]
+            if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
+                // SAFETY: Feature detection above guarantees `avx2` + `fma`, and
+                // `row.len() >= cols * 4` was validated above.
+                return Ok(unsafe { dot_f32_avx2_fma(row, x) });
             }
-            Ok(acc)
+            Ok(dot_f32_unrolled(row, x))
         }
         GGML_TYPE_F16 => {
             if row.len() < cols * 2 {
                 return Err("F16: fila de pesos truncada".to_string());
             }
-            let mut acc = 0.0f32;
-            for (i, &xv) in x.iter().enumerate() {
-                acc += read_f16_le(&row[i * 2..i * 2 + 2]) * xv;
+            #[cfg(target_arch = "x86_64")]
+            if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
+                // SAFETY: Feature detection above guarantees `avx2` + `fma`, and
+                // `row.len() >= cols * 2` was validated above.
+                return Ok(unsafe { dot_f16_avx2_fma(row, x) });
             }
-            Ok(acc)
+            Ok(dot_f16_unrolled(row, x))
         }
         GGML_TYPE_Q8_0 => {
             if !cols.is_multiple_of(QK) {
@@ -238,22 +559,13 @@ pub fn dot_row(ggml_type: u32, row: &[u8], x: &[f32]) -> Result<f32, String> {
             if row.len() < need {
                 return Err("Q8_0: fila de pesos truncada".to_string());
             }
-            let mut acc = 0.0f32;
-            for (block, xb) in row[..need]
-                .as_chunks::<Q8_0_BLOCK_BYTES>()
-                .0
-                .iter()
-                .zip(x.as_chunks::<QK>().0.iter())
-            {
-                let d = read_f16_le(&block[0..2]);
-                let qs = &block[2..];
-                let mut bsum = 0.0f32;
-                for i in 0..QK {
-                    bsum += (qs[i] as i8) as f32 * xb[i];
-                }
-                acc += d * bsum;
+            #[cfg(target_arch = "x86_64")]
+            if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
+                // SAFETY: Feature detection above guarantees `avx2` + `fma`; `cols % QK == 0`
+                // and `row.len() >= need` were validated above.
+                return Ok(unsafe { dot_q8_0_avx2_fma(&row[..need], x) });
             }
-            Ok(acc)
+            Ok(dot_q8_0_unrolled(&row[..need], x))
         }
         GGML_TYPE_Q4_0 => {
             if !cols.is_multiple_of(QK) {
@@ -263,25 +575,13 @@ pub fn dot_row(ggml_type: u32, row: &[u8], x: &[f32]) -> Result<f32, String> {
             if row.len() < need {
                 return Err("Q4_0: fila de pesos truncada".to_string());
             }
-            let mut acc = 0.0f32;
-            for (block, xb) in row[..need]
-                .as_chunks::<Q4_0_BLOCK_BYTES>()
-                .0
-                .iter()
-                .zip(x.as_chunks::<QK>().0.iter())
-            {
-                let d = read_f16_le(&block[0..2]);
-                let qs = &block[2..];
-                let mut bsum = 0.0f32;
-                for j in 0..16 {
-                    let byte = qs[j];
-                    let lo = ((byte & 0x0f) as i32 - 8) as f32;
-                    let hi = (((byte >> 4) & 0x0f) as i32 - 8) as f32;
-                    bsum += lo * xb[j] + hi * xb[j + 16];
-                }
-                acc += d * bsum;
+            #[cfg(target_arch = "x86_64")]
+            if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
+                // SAFETY: Feature detection above guarantees `avx2` + `fma`; `cols % QK == 0`
+                // and `row.len() >= need` were validated above.
+                return Ok(unsafe { dot_q4_0_avx2_fma(&row[..need], x) });
             }
-            Ok(acc)
+            Ok(dot_q4_0_unrolled(&row[..need], x))
         }
         other => Err(format!(
             "tipo GGML {other} no soportado (soportados: F32=0, F16=1, Q4_0=2, Q8_0=8)"
@@ -334,6 +634,23 @@ pub fn matvec(
         ));
     }
     let stride = validate_matrix(ggml_type, weights.len(), rows, cols)?;
+    let threads = matvec_threads();
+    if rows >= PARALLEL_MATVEC_MIN_ROWS && threads > 1 {
+        let chunk_rows = (rows / (threads * 4)).max(16);
+        return matvec_pool().install(|| {
+            out.par_chunks_mut(chunk_rows)
+                .enumerate()
+                .try_for_each(|(ci, out_chunk)| {
+                    let start_r = ci * chunk_rows;
+                    for (offset, slot) in out_chunk.iter_mut().enumerate() {
+                        let r = start_r + offset;
+                        let row = &weights[r * stride..(r + 1) * stride];
+                        *slot = dot_row(ggml_type, row, x)?;
+                    }
+                    Ok(())
+                })
+        });
+    }
     for (r, slot) in out.iter_mut().enumerate() {
         let row = &weights[r * stride..(r + 1) * stride];
         *slot = dot_row(ggml_type, row, x)?;
@@ -508,5 +825,173 @@ mod tests {
             .unwrap();
             assert_eq!(&y2[t * rows..(t + 1) * rows], &yt[..]);
         }
+    }
+
+    fn dot_row_scalar_ref(ggml_type: u32, row: &[u8], x: &[f32]) -> f32 {
+        let cols = x.len();
+        match ggml_type {
+            GGML_TYPE_F32 => {
+                let mut acc = 0.0f32;
+                for (i, &xv) in x.iter().enumerate() {
+                    acc += read_f32_le(&row[i * 4..i * 4 + 4]) * xv;
+                }
+                acc
+            }
+            GGML_TYPE_F16 => {
+                let mut acc = 0.0f32;
+                for (i, &xv) in x.iter().enumerate() {
+                    acc += read_f16_le(&row[i * 2..i * 2 + 2]) * xv;
+                }
+                acc
+            }
+            GGML_TYPE_Q8_0 => {
+                let need = (cols / QK) * Q8_0_BLOCK_BYTES;
+                let mut acc = 0.0f32;
+                for (block, xb) in row[..need]
+                    .as_chunks::<Q8_0_BLOCK_BYTES>()
+                    .0
+                    .iter()
+                    .zip(x.as_chunks::<QK>().0.iter())
+                {
+                    let d = read_f16_le(&block[0..2]);
+                    let qs = &block[2..];
+                    let mut bsum = 0.0f32;
+                    for i in 0..QK {
+                        bsum += (qs[i] as i8) as f32 * xb[i];
+                    }
+                    acc += d * bsum;
+                }
+                acc
+            }
+            GGML_TYPE_Q4_0 => {
+                let need = (cols / QK) * Q4_0_BLOCK_BYTES;
+                let mut acc = 0.0f32;
+                for (block, xb) in row[..need]
+                    .as_chunks::<Q4_0_BLOCK_BYTES>()
+                    .0
+                    .iter()
+                    .zip(x.as_chunks::<QK>().0.iter())
+                {
+                    let d = read_f16_le(&block[0..2]);
+                    let qs = &block[2..];
+                    let mut bsum = 0.0f32;
+                    for j in 0..16 {
+                        let byte = qs[j];
+                        let lo = ((byte & 0x0f) as i32 - 8) as f32;
+                        let hi = (((byte >> 4) & 0x0f) as i32 - 8) as f32;
+                        bsum += lo * xb[j] + hi * xb[j + 16];
+                    }
+                    acc += d * bsum;
+                }
+                acc
+            }
+            other => panic!("tipo no soportado: {other}"),
+        }
+    }
+
+    fn synth_row(ggml_type: u32, cols: usize, seed: usize) -> Vec<u8> {
+        let mut raw = Vec::new();
+        match ggml_type {
+            GGML_TYPE_F32 => {
+                for i in 0..cols {
+                    let v = ((i * 17 + seed * 31) as f32 * 0.09).sin() * 0.5;
+                    raw.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            GGML_TYPE_F16 => {
+                for i in 0..cols {
+                    let v = ((i * 13 + seed * 29) as f32 * 0.11).cos() * 0.5;
+                    raw.extend_from_slice(&f16_bytes(v));
+                }
+            }
+            GGML_TYPE_Q8_0 => {
+                for b in 0..(cols / QK) {
+                    let d = 0.02 + ((b + seed) % 5) as f32 * 0.01;
+                    raw.extend_from_slice(&f16_bytes(d));
+                    for i in 0..QK {
+                        let q = ((i * 7 + b * 11 + seed * 3) % 21) as i8 - 10;
+                        raw.push(q as u8);
+                    }
+                }
+            }
+            GGML_TYPE_Q4_0 => {
+                for b in 0..(cols / QK) {
+                    let d = 0.03 + ((b + seed) % 4) as f32 * 0.01;
+                    raw.extend_from_slice(&f16_bytes(d));
+                    for j in 0..16 {
+                        let lo = ((j * 5 + b * 3 + seed) % 16) as u8;
+                        let hi = ((j * 3 + b * 7 + seed * 2) % 16) as u8;
+                        raw.push(lo | (hi << 4));
+                    }
+                }
+            }
+            other => panic!("tipo no soportado: {other}"),
+        }
+        raw
+    }
+
+    #[test]
+    fn dispatched_dot_row_and_parallel_matvec_match_scalar_reference() {
+        let cases = [
+            (GGML_TYPE_F32, 37usize),
+            (GGML_TYPE_F32, 64usize),
+            (GGML_TYPE_F16, 37usize),
+            (GGML_TYPE_F16, 64usize),
+            (GGML_TYPE_Q8_0, 96usize),
+            (GGML_TYPE_Q4_0, 96usize),
+        ];
+        for (ggml_type, cols) in cases {
+            let row = synth_row(ggml_type, cols, 3);
+            let x: Vec<f32> = (0..cols)
+                .map(|i| ((i * 19 + 5) as f32 * 0.07).sin() * 0.75)
+                .collect();
+            let scalar = dot_row_scalar_ref(ggml_type, &row, &x);
+            let dispatched = dot_row(ggml_type, &row, &x).unwrap();
+            assert!(
+                (dispatched - scalar).abs() < 1e-4,
+                "dot_row tipo {ggml_type} cols {cols}: {dispatched} vs {scalar}"
+            );
+            let unrolled = match ggml_type {
+                GGML_TYPE_F32 => dot_f32_unrolled(&row, &x),
+                GGML_TYPE_F16 => dot_f16_unrolled(&row, &x),
+                GGML_TYPE_Q8_0 => dot_q8_0_unrolled(&row, &x),
+                GGML_TYPE_Q4_0 => dot_q4_0_unrolled(&row, &x),
+                _ => unreachable!(),
+            };
+            assert!(
+                (unrolled - scalar).abs() < 1e-4,
+                "unrolled tipo {ggml_type} cols {cols}: {unrolled} vs {scalar}"
+            );
+        }
+
+        // Verificar matvec paralelo (rows >= 256) para los 4 formatos.
+        let rows = 272usize;
+        let cols = 64usize;
+        let x: Vec<f32> = (0..cols)
+            .map(|i| ((i * 23 + 1) as f32 * 0.08).cos() * 0.6)
+            .collect();
+        for ggml_type in [
+            GGML_TYPE_F32,
+            GGML_TYPE_F16,
+            GGML_TYPE_Q8_0,
+            GGML_TYPE_Q4_0,
+        ] {
+            let stride = row_stride(ggml_type, cols).unwrap();
+            let mut weights = Vec::with_capacity(rows * stride);
+            for r in 0..rows {
+                weights.extend_from_slice(&synth_row(ggml_type, cols, r));
+            }
+            let mut out = vec![0.0f32; rows];
+            matvec(ggml_type, &weights, rows, cols, &x, &mut out).unwrap();
+            for (r, &got) in out.iter().enumerate() {
+                let row = &weights[r * stride..(r + 1) * stride];
+                let expected = dot_row_scalar_ref(ggml_type, row, &x);
+                assert!(
+                    (got - expected).abs() < 1e-4,
+                    "matvec tipo {ggml_type} fila {r}: {got} vs {expected}"
+                );
+            }
+        }
+        assert!((1..=MAX_CONFIGURED_THREADS).contains(&matvec_threads()));
     }
 }

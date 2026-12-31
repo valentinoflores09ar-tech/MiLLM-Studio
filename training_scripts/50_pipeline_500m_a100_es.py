@@ -140,6 +140,7 @@ def main() -> int:
         help="Limpia checkpoints/pretrain_resume.pt antes de iniciar el cooldown desde millm_pretrain_fp16.pt.",
     )
     parser.add_argument("--wiki_mb", type=int, default=500, help="MB de texto ES/codigo a construir en etapa data.")
+    parser.add_argument("--shard_mb", type=int, default=256, help="MB por shard uint16 en data/shards/ (0 = sin shards).")
     parser.add_argument("--val_mb", type=float, default=4.0, help="MB reservados held-out (0 = desactivar).")
     parser.add_argument("--es_mb", type=int, default=60, help="MB maximos de espanol para entrenar el BPE 32k.")
     parser.add_argument("--code_mb", type=int, default=60, help="MB maximos de codigo para entrenar el BPE 32k.")
@@ -265,7 +266,8 @@ def main() -> int:
                 "data",
                 "--work_dir", work_dir,
                 "--vocab_size", str(CFG["vocab_size"]),
-                "--profile", "v2",
+                "--profile", "v3",
+                "--shard_mb", str(args.shard_mb),
                 "--wiki_mb", str(args.wiki_mb),
                 "--val_mb", str(args.val_mb),
                 "--es_mb", str(args.es_mb),
@@ -507,6 +509,11 @@ def main() -> int:
                 "--chunk_mb", str(args.chunk_mb),
             ],
             args.dry_run,
+        )
+        print(
+            "Nota: para comprimir al formato propio .mia: "
+            f"mia compress --input {sf_out} --output {os.path.join(work_dir, 'out', 'millm-es-v3-500m-ultra.mia')} "
+            f"--profile ultra --tokenizer {tokenizer_path}"
         )
 
     return 0

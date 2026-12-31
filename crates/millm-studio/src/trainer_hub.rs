@@ -15,9 +15,10 @@
 //!    o **Mi GPU / PC local** (validando RAM real para nunca congelar una PC de 4 GB).
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, OnceLock, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rand::rngs::OsRng;
 use rand::RngCore;
@@ -178,19 +179,74 @@ pub fn list_domain_templates() -> Vec<DomainTemplate> {
     ]
 }
 
+const OVERVIEW_CACHE_TTL: Duration = Duration::from_secs(30);
+
+struct CachedTrainerOverview {
+    models_dir: PathBuf,
+    runs_root: PathBuf,
+    fetched_at: Instant,
+    overview: TrainerOverview,
+}
+
+fn overview_cache() -> &'static RwLock<Option<CachedTrainerOverview>> {
+    static CACHE: OnceLock<RwLock<Option<CachedTrainerOverview>>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(None))
+}
+
+fn cached_overview_if_fresh(models_dir: &Path, runs_root: &Path) -> Option<TrainerOverview> {
+    let guard = overview_cache().read().unwrap_or_else(|e| e.into_inner());
+    let entry = guard.as_ref()?;
+    if entry.models_dir == models_dir
+        && entry.runs_root == runs_root
+        && entry.fetched_at.elapsed() < OVERVIEW_CACHE_TTL
+    {
+        return Some(entry.overview.clone());
+    }
+    None
+}
+
+/// Limpia la cache TTL del overview (por ejemplo tras crear una corrida nueva).
+pub fn invalidate_trainer_overview_cache() {
+    let mut guard = overview_cache().write().unwrap_or_else(|e| e.into_inner());
+    *guard = None;
+}
+
 pub fn build_trainer_overview(models_dir: &Path, runs: &RunStore) -> TrainerOverview {
+    if let Some(cached) = cached_overview_if_fresh(models_dir, runs.root()) {
+        return cached;
+    }
     let hardware = detect_hardware();
     let local_models = scan_models_dir(models_dir).unwrap_or_default();
     let recent_runs = list_recent_runs(runs, 12);
     let (py_ok, cuda_ok) = probe_local_python_env();
-    TrainerOverview {
+    let overview = TrainerOverview {
         hardware,
         local_python_detected: py_ok,
         local_torch_cuda_detected: cuda_ok,
         local_models,
         recent_runs,
         domain_templates: list_domain_templates(),
+    };
+    let mut guard = overview_cache().write().unwrap_or_else(|e| e.into_inner());
+    *guard = Some(CachedTrainerOverview {
+        models_dir: models_dir.to_path_buf(),
+        runs_root: runs.root().to_path_buf(),
+        fetched_at: Instant::now(),
+        overview: overview.clone(),
+    });
+    overview
+}
+
+/// Version async con cache TTL de `30 s`: evita lanzar `spawn_blocking` ni el
+/// subproceso `python` en refrescos sucesivos de la UI.
+pub async fn build_trainer_overview_async(
+    models_dir: PathBuf,
+    runs: Arc<RunStore>,
+) -> Result<TrainerOverview, tokio::task::JoinError> {
+    if let Some(cached) = cached_overview_if_fresh(&models_dir, runs.root()) {
+        return Ok(cached);
     }
+    tokio::task::spawn_blocking(move || build_trainer_overview(&models_dir, &runs)).await
 }
 
 fn probe_local_python_env() -> (bool, bool) {
@@ -525,6 +581,7 @@ pub fn create_training_job(
         )
     };
 
+    invalidate_trainer_overview_cache();
     Ok(CreatedTrainingJob {
         run_id,
         status: "ready".to_string(),
@@ -643,5 +700,42 @@ mod tests {
         assert_eq!(job.estimated_total_params_millions, 3500);
         assert!(job.colab_cell_code.contains("millm_studio expand"));
         assert!(Path::new(job.dataset_path.as_deref().unwrap()).is_file());
+    }
+
+    #[test]
+    fn trainer_overview_cache_respects_ttl_and_invalidation() {
+        let dir = tempdir().unwrap();
+        let models_dir = dir.path().join("modelos");
+        let runs_dir = dir.path().join("runs");
+        fs::create_dir_all(&models_dir).unwrap();
+        fs::create_dir_all(&runs_dir).unwrap();
+        let runs = RunStore::new(runs_dir);
+
+        invalidate_trainer_overview_cache();
+        assert!(cached_overview_if_fresh(&models_dir, runs.root()).is_none());
+
+        let sample = TrainerOverview {
+            hardware: detect_hardware(),
+            local_python_detected: true,
+            local_torch_cuda_detected: false,
+            local_models: Vec::new(),
+            recent_runs: Vec::new(),
+            domain_templates: list_domain_templates(),
+        };
+        {
+            let mut guard = overview_cache().write().unwrap_or_else(|e| e.into_inner());
+            *guard = Some(CachedTrainerOverview {
+                models_dir: models_dir.clone(),
+                runs_root: runs.root().to_path_buf(),
+                fetched_at: Instant::now(),
+                overview: sample.clone(),
+            });
+        }
+        let hit = build_trainer_overview(&models_dir, &runs);
+        assert_eq!(hit.local_python_detected, sample.local_python_detected);
+        assert_eq!(hit.domain_templates.len(), sample.domain_templates.len());
+
+        invalidate_trainer_overview_cache();
+        assert!(cached_overview_if_fresh(&models_dir, runs.root()).is_none());
     }
 }

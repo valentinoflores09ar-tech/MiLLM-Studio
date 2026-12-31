@@ -46,7 +46,7 @@ use crate::steering::{
     ColabSteeringPlanRequest, StreamingSteerConfig,
 };
 use crate::trainer_hub::{
-    build_trainer_overview, create_training_job, CreateTrainingJobRequest, TrainerHubError,
+    build_trainer_overview_async, create_training_job, CreateTrainingJobRequest, TrainerHubError,
 };
 use crate::update_check::{check_for_update, GITHUB_LATEST_RELEASE_URL};
 
@@ -1270,8 +1270,7 @@ async fn api_train_overview_handler(State(state): State<AppState>) -> Response {
     };
     let models_dir = state.models_dir.clone();
     let runs = state.runs.clone();
-    let overview_res =
-        tokio::task::spawn_blocking(move || build_trainer_overview(&models_dir, &runs)).await;
+    let overview_res = build_trainer_overview_async(models_dir, runs).await;
     match overview_res {
         Ok(overview) => Json(json!({
             "auth": auth_view,

@@ -4,9 +4,69 @@ import argparse
 from contextlib import nullcontext
 from dataclasses import asdict
 import glob
+import json
 import math
 import os
 import time
+
+
+class MultiShardTokenReader:
+    """Lector streaming sobre `data/shards/shards_manifest.json` (`uint16` memmap)
+    con soporte transparente para lectura multi-shard sin cargar todo el corpus en RAM.
+    """
+
+    def __init__(self, shards_dir: str):
+        import numpy as np
+
+        self.shards_dir = shards_dir
+        manifest_path = os.path.join(shards_dir, "shards_manifest.json")
+        with open(manifest_path, "r", encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        self.shards = []
+        self.offsets = [0]
+        total = 0
+        for entry in manifest["shards"]:
+            path = os.path.join(shards_dir, entry["file"])
+            mm = np.memmap(path, dtype=np.uint16, mode="r")
+            self.shards.append(mm)
+            total += int(len(mm))
+            self.offsets.append(total)
+        self.total_tokens = total
+        self._np = np
+
+    def __len__(self) -> int:
+        return self.total_tokens
+
+    def close(self) -> None:
+        for mm in self.shards:
+            if getattr(mm, "_mmap", None) is not None:
+                mm._mmap.close()
+        self.shards.clear()
+
+    def shard_for_token(self, token_pos: int) -> int:
+        for i in range(len(self.shards)):
+            if token_pos < self.offsets[i + 1]:
+                return i
+        return max(0, len(self.shards) - 1)
+
+    def read_block(self, block_idx: int, seq_len: int):
+        np = self._np
+        start = block_idx * seq_len
+        end = start + seq_len
+        s_idx = self.shard_for_token(start)
+        rel_start = start - self.offsets[s_idx]
+        avail = len(self.shards[s_idx]) - rel_start
+        if avail >= seq_len:
+            return self.shards[s_idx][rel_start : rel_start + seq_len]
+        buf = np.empty(seq_len, dtype=np.uint16)
+        copied = 0
+        while copied < seq_len and s_idx < len(self.shards):
+            take = min(seq_len - copied, len(self.shards[s_idx]) - rel_start)
+            buf[copied : copied + take] = self.shards[s_idx][rel_start : rel_start + take]
+            copied += take
+            s_idx += 1
+            rel_start = 0
+        return buf
 
 
 def _evaluate_val_torch_cpu_safe(evaluate_val_torch, device, *args, **kwargs):
@@ -107,6 +167,7 @@ def run_pretrain(args):
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     bin_path = os.path.join(args.work_dir, "data", "pretrain_tokens.bin")
+    shards_dir = os.path.join(args.work_dir, "data", "shards")
     val_bin_path = os.path.join(args.work_dir, "data", "val_tokens.bin")
     val_meta_path = os.path.join(args.work_dir, "data", "val_meta.json")
     tok_path = os.path.join(args.work_dir, "tokenizer.json")
@@ -118,8 +179,19 @@ def run_pretrain(args):
     ckpt_path = os.path.join(ckpt_dir, "pretrain_resume.pt")
     os.makedirs(ckpt_dir, exist_ok=True)
 
-    tokens = np.memmap(bin_path, dtype=np.uint16, mode="r")
-    num_blocks = len(tokens) // args.seq_len
+    shard_reader = None
+    if os.path.isfile(os.path.join(shards_dir, "shards_manifest.json")):
+        shard_reader = MultiShardTokenReader(shards_dir)
+        tokens = None
+        num_blocks = len(shard_reader) // args.seq_len
+        print(
+            f">>> Modo multi-shard activo: {len(shard_reader.shards)} shard(s), "
+            f"{len(shard_reader):,} tokens ({shards_dir})",
+            flush=True,
+        )
+    else:
+        tokens = np.memmap(bin_path, dtype=np.uint16, mode="r")
+        num_blocks = len(tokens) // args.seq_len
 
     eval_every = int(getattr(args, "eval_every", 500))
     eval_blocks = max(1, int(getattr(args, "eval_blocks", 32)))
@@ -235,7 +307,10 @@ def run_pretrain(args):
                 block_cursor = 0
             blk_ids = perm[block_cursor : block_cursor + args.batch_size]
             block_cursor += args.batch_size
-            seqs = np.stack([tokens[b * args.seq_len : (b + 1) * args.seq_len] for b in blk_ids]).astype(np.int64)
+            if shard_reader is not None:
+                seqs = np.stack([shard_reader.read_block(int(b), args.seq_len) for b in blk_ids]).astype(np.int64)
+            else:
+                seqs = np.stack([tokens[b * args.seq_len : (b + 1) * args.seq_len] for b in blk_ids]).astype(np.int64)
             x = torch.from_numpy(seqs).to(device, non_blocking=True)
 
             if device == "cuda":
@@ -334,6 +409,11 @@ def run_pretrain(args):
                     "epoch": epoch,
                     "block_cursor": block_cursor,
                     "perm_seed": perm_seed,
+                    "shard_idx": (
+                        shard_reader.shard_for_token(int(perm[min(block_cursor, len(perm) - 1)]) * args.seq_len)
+                        if shard_reader is not None and len(perm) > 0
+                        else 0
+                    ),
                 },
                 tmp,
             )

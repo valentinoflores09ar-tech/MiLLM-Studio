@@ -21,7 +21,7 @@ modulo correspondiente en `millm_studio/` y `references/fusion-y-eval.md`.
 | `check` | (sin flags) |
 | `colab-status` | `--session` |
 | `colab-stop` | `--session` |
-| `data` | `--work_dir` `--wiki_mb` `--vocab_size` `--custom_jsonl` `--profile` `--val_mb` `--es_mb` `--code_mb` `--sft_per_source` `--oasst_max` `--casual_max` `--code_sft_max` `--no_dedup` |
+| `data` | `--work_dir` `--wiki_mb` `--vocab_size` `--custom_jsonl` `--profile` `--shard_mb` `--val_mb` `--es_mb` `--code_mb` `--sft_per_source` `--oasst_max` `--casual_max` `--code_sft_max` `--no_dedup` |
 | `data-factory` | `--work_dir` `--out_dir` `--input` `--seed` `--minhash_bands` `--minhash_rows` `--ngram` `--max_anchor_share` `--max_loop_ratio` `--max_word_share` `--with_synthetic` `--with_followups` |
 | `feedback-datasets` | `--work_dir` `--out_dir` `--arena` `--sft` `--dpo` `--messages` `--corrections` `--seed` `--minhash_bands` `--minhash_rows` |
 | `tokenizer` | `--inputs` `--output` `--vocab_size` `--min_frequency` |
@@ -136,10 +136,11 @@ options:
 ```text
 usage: __main__.py [-h] [--work_dir WORK_DIR] [--wiki_mb WIKI_MB]
                    [--vocab_size VOCAB_SIZE] [--custom_jsonl CUSTOM_JSONL]
-                   [--profile {v1,v2}] [--val_mb VAL_MB] [--es_mb ES_MB]
-                   [--code_mb CODE_MB] [--sft_per_source SFT_PER_SOURCE]
-                   [--oasst_max OASST_MAX] [--casual_max CASUAL_MAX]
-                   [--code_sft_max CODE_SFT_MAX] [--no_dedup]
+                   [--profile {v1,v2,v3}] [--shard_mb SHARD_MB]
+                   [--val_mb VAL_MB] [--es_mb ES_MB] [--code_mb CODE_MB]
+                   [--sft_per_source SFT_PER_SOURCE] [--oasst_max OASST_MAX]
+                   [--casual_max CASUAL_MAX] [--code_sft_max CODE_SFT_MAX]
+                   [--no_dedup]
 
 Construye datasets y tokenizador BPE para MiLLM-Studio.
 
@@ -149,9 +150,11 @@ options:
   --wiki_mb WIKI_MB
   --vocab_size VOCAB_SIZE
   --custom_jsonl CUSTOM_JSONL
-  --profile {v1,v2}     Perfil de fuentes (v1 clásico o v2 con FineWeb-2
-                        spa_Latn, UltraChat/SmolTalk ES, OASST1/2 y chat
-                        casual).
+  --profile {v1,v2,v3}  Perfil de fuentes (v1 clásico, v2 ampliado o v3
+                        auditado anti-corrupción/anti-toxicidad con
+                        data_audit_report.json).
+  --shard_mb SHARD_MB   Divide pretrain_tokens.bin en shards uint16 de hasta N
+                        MB en data/shards/ (0 = desactivar).
   --val_mb VAL_MB       MB reservados como split held-out (val_tokens.bin +
                         val_heldout.txt; 0 = desactivar).
   --es_mb ES_MB         MB máximos de texto español para entrenar el

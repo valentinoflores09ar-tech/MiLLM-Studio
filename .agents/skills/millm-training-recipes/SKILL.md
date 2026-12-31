@@ -28,10 +28,10 @@ PowerShell 5.1 no uses `&&`: usá líneas separadas o `;`.
 - Correr `python -B -m millm_studio check` y
   `python -B -m millm_studio <subcomando> --help` para cada subcomando que vaya a
   usar la receta.
-- Leer `training_scripts/_common.py`, la receta existente más parecida (01–20) y
-  `training_scripts/README.md`.
-- Revisar `README.md`, `README_COLAB.md` y `DATASETS_LICENSES.md` si el cambio toca
-  datos, Colab o el flujo de uso.
+- Leer `training_scripts/_common.py`, la receta existente más parecida (`01`–`51`) y
+  `training_scripts/README.md` si existe.
+- Revisar `README.md`, `notebooks/MiLLM_Studio_Colab.ipynb` y `DATASETS_LICENSES.md` si el cambio toca
+  datos, Colab, `expand`, `steer`, `chess` o el flujo de uso.
 - Si hay tests (`tests/`), ubicar los que cubren la CLI o el módulo tocado.
 
 ### 2. Investigar solo lo que falta (y documentarlo)

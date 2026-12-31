@@ -9,10 +9,11 @@ import random
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import zlib
 
+from .data_audit import DataAuditTracker, classify_text_issue, filter_jsonl_pairs, oasst_row_passes_labels
 from .tokenizer_train import train_bpe_tokenizer
 
 
-SUPPORTED_PROFILES = ("v1", "v2")
+SUPPORTED_PROFILES = ("v1", "v2", "v3")
 
 DEFAULT_HANDCRAFTED_QA: List[Tuple[str, str]] = [
     ("Hola, ¿quién sos?", "¡Hola! Soy MiLLM-ES, un modelo de lenguaje entrenado desde cero en español y programación. Puedo ayudarte a entender código en Python o JavaScript, resolver ejercicios y explicarte conceptos paso a paso."),
@@ -57,6 +58,9 @@ def extract_chat_pairs_from_messages(messages: Sequence[Dict[str, Any]]) -> List
 def extract_oasst_es_pairs(
     rows: Iterable[Dict[str, Any]],
     max_pairs: int = 12000,
+    *,
+    strict_labels: bool = False,
+    audit: Optional[DataAuditTracker] = None,
 ) -> List[Tuple[str, str]]:
     """Reconstruye pares (prompter, mejor respuesta assistant) filtrados a español en OASST1/2."""
     by_id: Dict[str, Dict[str, Any]] = {}
@@ -71,11 +75,22 @@ def extract_oasst_es_pairs(
             continue
         if row.get("review_result") is False:
             continue
+        if strict_labels:
+            ok_lbl, lbl_reason = oasst_row_passes_labels(row)
+            if not ok_lbl:
+                if audit is not None:
+                    audit.record_rejection("oasst-es", lbl_reason or "oasst_label")
+                continue
         msg_id = str(row.get("message_id") or "").strip()
         text = str(row.get("text") or "").strip()
         role = str(row.get("role") or "").strip().lower()
         if not msg_id or not text:
             continue
+        if audit is not None:
+            r_issue = classify_text_issue(text, min_chars=3)
+            if r_issue is not None:
+                audit.record_rejection("oasst-es", r_issue)
+                continue
         by_id[msg_id] = {"role": role, "text": text}
         if role == "assistant":
             parent_id = str(row.get("parent_id") or "").strip()
@@ -197,6 +212,55 @@ def tokenize_heldout_file(
     return meta
 
 
+def write_shards_from_bin(
+    bin_path: str,
+    shards_dir: str,
+    shard_mb: int = 256,
+    *,
+    tokens_per_shard: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Divide `pretrain_tokens.bin` en shards `shard_NNNN.bin` (`uint16`) + `shards_manifest.json`."""
+    import numpy as np
+
+    os.makedirs(shards_dir, exist_ok=True)
+    mm = np.memmap(bin_path, dtype=np.uint16, mode="r")
+    total_tokens = int(len(mm))
+    step = int(tokens_per_shard) if tokens_per_shard and tokens_per_shard > 0 else max(1, (int(shard_mb) * 1024 * 1024) // 2)
+    shards: List[Dict[str, Any]] = []
+    start = 0
+    idx = 0
+    while start < total_tokens:
+        end = min(total_tokens, start + step)
+        name = f"shard_{idx:04d}.bin"
+        out_p = os.path.join(shards_dir, name)
+        np.asarray(mm[start:end], dtype=np.uint16).tofile(out_p)
+        shards.append(
+            {
+                "index": idx,
+                "file": name,
+                "tokens": int(end - start),
+                "bytes": int((end - start) * 2),
+            }
+        )
+        start = end
+        idx += 1
+
+    manifest = {
+        "schema_version": 1,
+        "dtype": "uint16",
+        "total_tokens": total_tokens,
+        "shard_mb": int(shard_mb),
+        "num_shards": len(shards),
+        "shards": shards,
+    }
+    manifest_path = os.path.join(shards_dir, "shards_manifest.json")
+    with open(manifest_path, "w", encoding="utf-8") as mf:
+        json.dump(manifest, mf, ensure_ascii=False, indent=2)
+    if getattr(mm, "_mmap", None) is not None:
+        mm._mmap.close()
+    return manifest
+
+
 def build_datasets(
     work_dir: str = "/content/mi_llm",
     wiki_mb: int = 220,
@@ -211,6 +275,7 @@ def build_datasets(
     oasst_max: int = 12000,
     casual_max: int = 6000,
     code_sft_max: int = 60000,
+    shard_mb: int = 0,
 ):
     if profile not in SUPPORTED_PROFILES:
         raise ValueError(f"Perfil '{profile}' no soportado. Usa uno de: {SUPPORTED_PROFILES}.")
@@ -242,6 +307,7 @@ def build_datasets(
     sft_pairs = []
     seen_docs = set()
     seen_sft = set()
+    audit = DataAuditTracker() if profile == "v3" else None
     tok_es_limit = int(es_mb) * 1024 * 1024
     tok_code_limit = int(code_mb) * 1024 * 1024
     wiki_target = wiki_mb * 1024 * 1024
@@ -271,10 +337,12 @@ def build_datasets(
         val_code_bytes = 0
         val_docs = 0
 
-        def write_doc(text: str, kind: str, allow_val: bool = True, dedup_check: bool = False) -> int:
+        def write_doc(text: str, kind: str, allow_val: bool = True, dedup_check: bool = False, source: str = "corpus") -> int:
             nonlocal es_bytes, code_bytes, val_es_bytes, val_code_bytes, val_docs
             clean = text.strip()
             if not clean:
+                return 0
+            if audit is not None and not audit.check_doc(clean, source, is_code=(kind == "code"), min_chars=8):
                 return 0
             if dedup and dedup_check:
                 dkey = hashlib.sha1(clean.encode("utf-8")).hexdigest()
@@ -311,13 +379,15 @@ def build_datasets(
             allow_val: bool = True,
             dedup_check: bool = False,
         ) -> bool:
+            if audit is not None and not audit.check_pair(u, a, source, is_code=(kind == "code"), min_chars=2):
+                return False
             if dedup and dedup_check:
                 skey = hashlib.sha1(f"{u}\x00{a}".encode("utf-8")).hexdigest()
                 if skey in seen_sft:
                     return False
                 seen_sft.add(skey)
             doc_str = f"<|user|>\n{u}\n<|assistant|>\n{a}\n<|end|>"
-            n_written = write_doc(doc_str, kind, allow_val=allow_val, dedup_check=dedup_check)
+            n_written = write_doc(doc_str, kind, allow_val=allow_val, dedup_check=dedup_check, source=source)
             if n_written == 0:
                 return False
             sft_pairs.append({"user": u, "assistant": a, "source": source})
@@ -407,6 +477,8 @@ def build_datasets(
                 oasst_pairs = extract_oasst_es_pairs(
                     load_dataset(ds_id, split="train", streaming=True),
                     max_pairs=oasst_cap,
+                    strict_labels=(profile == "v3"),
+                    audit=audit,
                 )
                 for u, a in oasst_pairs:
                     write_sft_doc(u, a, src_tag, "es", dedup_check=True)
@@ -420,9 +492,10 @@ def build_datasets(
                         q, a, "spanish-casual-chat", "es", allow_val=True, dedup_check=True
                     ):
                         continue
-                    # Se repiten a proposito 2 veces mas (sin dedup) para reforzar conversacion casual.
-                    for _ in range(2):
-                        write_sft_doc(q, a, "spanish-casual-chat", "es", allow_val=False, dedup_check=False)
+                    # Solo repetir en v2; en v3 eliminamos la repetición ciega 3x que amplificaba ruido.
+                    if profile == "v2":
+                        for _ in range(2):
+                            write_sft_doc(q, a, "spanish-casual-chat", "es", allow_val=False, dedup_check=False)
                     casual_count += 1
                     if casual_count >= casual_cap:
                         break
@@ -485,7 +558,7 @@ def build_datasets(
         for _ in range(15):
             for u, a in DEFAULT_HANDCRAFTED_QA:
                 write_sft_doc(u, a, "handcrafted-es", "es", allow_val=False)
-            if profile == "v2":
+            if profile in ("v2", "v3"):
                 for u, a in DEFAULT_CASUAL_ANCHORS_ES:
                     write_sft_doc(u, a, "casual-anchors-es", "es", allow_val=False)
 
@@ -499,6 +572,16 @@ def build_datasets(
                         for _ in range(10):
                             write_sft_doc(u, a, "custom", "es", allow_val=False)
 
+    if audit is not None:
+        sft_pairs = filter_jsonl_pairs(sft_pairs, audit)
+        audit_report_path = os.path.join(data_dir, "data_audit_report.json")
+        rep = audit.write_json(audit_report_path)
+        print(
+            f">>> Auditoria v3: aceptados={rep['total_accepted']:,} | rechazados={rep['total_rejected']:,} "
+            f"| tasa={rep['rejection_rate']:.4f} -> {audit_report_path}",
+            flush=True,
+        )
+
     random.Random(42).shuffle(sft_pairs)
     with open(sft_path, "w", encoding="utf-8") as sf:
         for row in sft_pairs:
@@ -508,6 +591,11 @@ def build_datasets(
     eos_id = tok.token_to_id("<|eos|>")
 
     total_tokens, _, _ = _encode_eos_file(raw_path, tok, bin_path, eos_id)
+    shard_summary = ""
+    if int(shard_mb) > 0 and os.path.isfile(bin_path):
+        shards_dir = os.path.join(data_dir, "shards")
+        manifest = write_shards_from_bin(bin_path, shards_dir, shard_mb=int(shard_mb))
+        shard_summary = f" | {manifest['num_shards']} shards <= {int(shard_mb)} MB ({shards_dir})"
     val_summary = ""
     if val_docs > 0 and os.path.isfile(val_raw_path):
         meta = tokenize_heldout_file(
@@ -530,7 +618,7 @@ def build_datasets(
             os.remove(tmp)
 
     print(
-        f">>> Dataset listo: {total_tokens:,} tokens ({bin_path}) | {len(sft_pairs):,} SFT ({sft_path}){val_summary}",
+        f">>> Dataset listo: {total_tokens:,} tokens ({bin_path}) | {len(sft_pairs):,} SFT ({sft_path}){shard_summary}{val_summary}",
         flush=True,
     )
 
@@ -545,7 +633,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--profile",
         choices=list(SUPPORTED_PROFILES),
         default="v1",
-        help="Perfil de fuentes (v1 clásico o v2 con FineWeb-2 spa_Latn, UltraChat/SmolTalk ES, OASST1/2 y chat casual).",
+        help="Perfil de fuentes (v1 clásico, v2 ampliado o v3 auditado anti-corrupción/anti-toxicidad con data_audit_report.json).",
+    )
+    parser.add_argument(
+        "--shard_mb",
+        type=int,
+        default=0,
+        help="Divide pretrain_tokens.bin en shards uint16 de hasta N MB en data/shards/ (0 = desactivar).",
     )
     parser.add_argument(
         "--val_mb",
@@ -586,6 +680,7 @@ def main(argv=None):
         oasst_max=args.oasst_max,
         casual_max=args.casual_max,
         code_sft_max=args.code_sft_max,
+        shard_mb=args.shard_mb,
     )
 
 
