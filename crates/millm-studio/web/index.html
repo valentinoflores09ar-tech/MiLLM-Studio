@@ -7,27 +7,30 @@
   <link rel="icon" href="/assets/favicon.ico" sizes="any" />
   <style>
     :root {
-      --bg: #0b0e14;
-      --sidebar: #10141d;
-      --panel: #141923;
-      --panel-2: #1a2130;
-      --hover: #1e2636;
-      --border: #222b3d;
-      --border-strong: #313f59;
-      --text: #eef2f7;
-      --text-soft: #b8c4d6;
-      --muted: #7f8fa8;
-      --accent: #38bdf8;
-      --accent-soft: rgba(56, 189, 248, 0.14);
-      --orange: #ff6b2b;
-      --ok: #34d399;
-      --warn: #fbbf24;
-      --danger: #f87171;
+      --bg: #111113;
+      --sidebar: #161619;
+      --panel: #1a1a1f;
+      --panel-2: #222228;
+      --hover: #282830;
+      --border: #2a2a31;
+      --border-strong: #3b3b45;
+      --text: #f4f4f5;
+      --text-soft: #d4d4d8;
+      --muted: #8e8e98;
+      --accent: #d98a2b;
+      --accent-soft: rgba(217, 138, 43, 0.14);
+      --orange: #d98a2b;
+      --ok: #3fb97c;
+      --warn: #d99b26;
+      --danger: #e05d5d;
       --sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
       --mono: "Cascadia Mono", ui-monospace, Consolas, "SFMono-Regular", monospace;
     }
 
     * { box-sizing: border-box; }
+    ::selection { background: rgba(217, 138, 43, 0.28); color: var(--text); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    table, .num, .status-line, code { font-variant-numeric: tabular-nums; }
     html, body { height: 100%; margin: 0; overflow: hidden; }
     body {
       display: flex;
@@ -40,8 +43,8 @@
 
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: #263144; border-radius: 999px; }
-    ::-webkit-scrollbar-thumb:hover { background: #34435d; }
+    ::-webkit-scrollbar-thumb { background: #2c2c34; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3e3e48; }
 
     /* ---------- Sidebar izquierda tipo app nativa ---------- */
     .sidebar {
@@ -143,7 +146,7 @@
     .tab-btn.active {
       background: var(--accent-soft);
       color: var(--accent);
-      border-color: rgba(56, 189, 248, 0.25);
+      border-color: rgba(217, 138, 43, 0.35);
       font-weight: 600;
     }
 
@@ -174,7 +177,6 @@
       height: 8px;
       border-radius: 50%;
       background: var(--ok);
-      box-shadow: 0 0 8px rgba(52, 211, 153, 0.55);
       flex: 0 0 auto;
     }
 
@@ -397,20 +399,21 @@
     }
 
     button.primary {
-      background: var(--accent);
-      color: #06131f;
+      background: var(--text);
+      color: var(--bg);
       border: none;
-      border-radius: 8px;
+      border-radius: 7px;
       padding: 8px 16px;
       font: inherit;
       font-size: 13px;
-      font-weight: 700;
+      font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
-      transition: filter 0.12s ease;
+      transition: background-color 0.14s cubic-bezier(0.23, 1, 0.32, 1), transform 0.14s cubic-bezier(0.23, 1, 0.32, 1);
     }
 
-    button.primary:hover { filter: brightness(1.08); }
+    button.primary:hover { background: #e4e4e7; }
+    button.primary:active, button.secondary:active, button.danger:active, .tab-btn:active { transform: scale(0.97); }
 
     button.secondary {
       background: var(--panel-2);
@@ -478,7 +481,7 @@
       align-items: center;
       justify-content: center;
       background: var(--accent-soft);
-      border: 1px solid rgba(56, 189, 248, 0.35);
+      border: 1px solid rgba(217, 138, 43, 0.32);
       color: var(--accent);
     }
 
@@ -516,8 +519,8 @@
     .msg.user {
       align-self: flex-end;
       max-width: 82%;
-      background: #17273b;
-      border: 1px solid rgba(56, 189, 248, 0.32);
+      background: var(--panel-2);
+      border: 1px solid var(--border-strong);
     }
 
     .msg.assistant {
@@ -759,7 +762,7 @@
       <!-- ==================== CHAT LOCAL ==================== -->
       <section id="tab-chat" class="panel chat-panel active">
         <div class="chat-stream-wrap" id="chatStreamWrap">
-          <div class="card-box hidden" id="noModelsBanner" style="width:100%;max-width:860px;margin:0 auto 14px;border-color:rgba(56,189,248,0.35);background:rgba(56,189,248,0.07);">
+          <div class="card-box hidden" id="noModelsBanner" style="width:100%;max-width:860px;margin:0 auto 14px;border-color:rgba(217,138,43,0.35);background:rgba(217,138,43,0.07);">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
               <div style="min-width:0;flex:1 1 280px;">
                 <strong style="display:block;font-size:13px;color:var(--accent);margin-bottom:3px;">Sin modelos .gguf locales todavía (modo vista previa)</strong>
@@ -880,7 +883,7 @@
       <!-- ==================== ENTRENAR Y CREAR MODELO ==================== -->
       <section id="tab-train" class="panel">
         <div class="panel-inner">
-          <div class="card-box" id="trainAuthGate" style="border-color:rgba(56,189,248,0.4);background:rgba(56,189,248,0.06);">
+          <div class="card-box" id="trainAuthGate" style="border-color:rgba(217,138,43,0.38);background:rgba(217,138,43,0.06);">
             <div class="row" style="justify-content:space-between;align-items:center;">
               <div style="flex:1 1 320px;">
                 <strong style="display:block;font-size:14px;color:var(--accent);margin-bottom:4px;">Iniciá sesión con tu cuenta de MiLLM Studio / MiLLM-Web</strong>
@@ -1455,7 +1458,7 @@
           const y = 190 - (((p.loss || 0) - minL) / (maxL - minL)) * 165;
           return `${x.toFixed(1)},${y.toFixed(1)}`;
         }).join(' ');
-        svg.innerHTML = `<polyline fill="none" stroke="#38bdf8" stroke-width="2.5" points="${poly}" />`;
+        svg.innerHTML = `<polyline fill="none" stroke="#d98a2b" stroke-width="2.5" points="${poly}" />`;
       } catch (_) {}
     }
 

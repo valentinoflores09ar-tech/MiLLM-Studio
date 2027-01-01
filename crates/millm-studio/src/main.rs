@@ -277,7 +277,7 @@ fn run_desktop(models_dir_opt: Option<PathBuf>, preferred_port: u16) -> Result<(
     let mut web_ctx = WebContext::new(Some(webview_dir));
     let builder = WebViewBuilder::with_web_context(&mut web_ctx)
         .with_url(&url)
-        .with_background_color((11, 14, 20, 255))
+        .with_background_color((17, 17, 19, 255))
         .with_clipboard(true)
         .with_devtools(cfg!(debug_assertions));
 
