@@ -72,6 +72,8 @@ pub struct AppState {
     pub pairing: Arc<PairingManager>,
     pub compute: Arc<dyn ComputeBackend>,
     pub firebase_auth: Arc<FirebaseAuthManager>,
+    /// Rutas seleccionadas explícitamente por el usuario con el diálogo nativo (`rfd`).
+    pub picked_paths: Arc<Mutex<std::collections::HashSet<PathBuf>>>,
 }
 
 impl AppState {
@@ -112,7 +114,59 @@ impl AppState {
             pairing: Arc::new(PairingManager::new()),
             compute: Arc::new(ColabHandoffBackend::new()),
             firebase_auth: Arc::new(FirebaseAuthManager::new()),
+            picked_paths: Arc::new(Mutex::new(std::collections::HashSet::new())),
         })
+    }
+
+    pub fn resolve_input_model(&self, requested: &str) -> Result<PathBuf, crate::auth::AuthError> {
+        match resolve_model_path(&self.models_dir, requested) {
+            Ok(p) => Ok(p),
+            Err(orig_err) => {
+                let cand = Path::new(requested.trim());
+                if cand.is_absolute() {
+                    if let Ok(canon) = std::fs::canonicalize(cand) {
+                        if self
+                            .picked_paths
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .contains(&canon)
+                        {
+                            return Ok(canon);
+                        }
+                    }
+                }
+                Err(orig_err)
+            }
+        }
+    }
+
+    pub fn resolve_output_model(&self, requested: &str) -> Result<PathBuf, crate::auth::AuthError> {
+        match resolve_output_path(&self.models_dir, requested) {
+            Ok(p) => Ok(p),
+            Err(orig_err) => {
+                let cand = Path::new(requested.trim());
+                if cand.is_absolute() {
+                    let resolved = if cand.exists() {
+                        std::fs::canonicalize(cand).ok()
+                    } else if let (Some(parent), Some(fname)) = (cand.parent(), cand.file_name()) {
+                        std::fs::canonicalize(parent).ok().map(|p| p.join(fname))
+                    } else {
+                        None
+                    };
+                    if let Some(r) = resolved {
+                        if self
+                            .picked_paths
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .contains(&r)
+                        {
+                            return Ok(r);
+                        }
+                    }
+                }
+                Err(orig_err)
+            }
+        }
     }
 
     /// Sobrescribe la URL del chequeo de actualizaciones (tests con servidor mock).
@@ -368,6 +422,9 @@ pub fn build_router(state: AppState) -> Router {
             get(api_list_keys_handler).post(api_create_key_handler),
         )
         .route("/api/models/open-dir", post(api_open_models_dir_handler))
+        .route("/api/models/import", post(api_models_import_handler))
+        .route("/api/dialog/open", post(api_dialog_open_handler))
+        .route("/api/dialog/save", post(api_dialog_save_handler))
         .route("/api/auth/status", get(api_auth_status_handler))
         .route("/api/auth/login-email", post(api_auth_login_email_handler))
         .route(
@@ -894,7 +951,7 @@ async fn api_merge_handler(
         _ => OutDtype::F16,
     };
     let base_path = match &req.base {
-        Some(b) if !b.trim().is_empty() => match resolve_model_path(&state.models_dir, b) {
+        Some(b) if !b.trim().is_empty() => match state.resolve_input_model(b) {
             Ok(p) => Some(p),
             Err(e) => {
                 return json_error(StatusCode::BAD_REQUEST, "invalid_base_path", &e.to_string())
@@ -904,7 +961,7 @@ async fn api_merge_handler(
     };
     let mut branch_paths = Vec::with_capacity(req.branches.len());
     for br in &req.branches {
-        match resolve_model_path(&state.models_dir, br) {
+        match state.resolve_input_model(br) {
             Ok(p) => branch_paths.push(p),
             Err(e) => {
                 return json_error(
@@ -915,7 +972,7 @@ async fn api_merge_handler(
             }
         }
     }
-    let out_path = match resolve_output_path(&state.models_dir, &req.out_name) {
+    let out_path = match state.resolve_output_model(&req.out_name) {
         Ok(p) => p,
         Err(e) => return json_error(StatusCode::BAD_REQUEST, "invalid_out_path", &e.to_string()),
     };
@@ -1373,11 +1430,11 @@ async fn api_steer_streaming_handler(
     State(state): State<AppState>,
     Json(req): Json<SteerStreamingApiReq>,
 ) -> Response {
-    let model_path = match resolve_model_path(&state.models_dir, &req.model) {
+    let model_path = match state.resolve_input_model(&req.model) {
         Ok(p) => p,
         Err(e) => return json_error(StatusCode::BAD_REQUEST, "invalid_model_path", &e.to_string()),
     };
-    let dirs_path = match resolve_model_path(&state.models_dir, &req.directions) {
+    let dirs_path = match state.resolve_input_model(&req.directions) {
         Ok(p) => p,
         Err(e) => {
             return json_error(
@@ -1387,7 +1444,7 @@ async fn api_steer_streaming_handler(
             )
         }
     };
-    let out_path = match resolve_output_path(&state.models_dir, &req.out_name) {
+    let out_path = match state.resolve_output_model(&req.out_name) {
         Ok(p) => p,
         Err(e) => return json_error(StatusCode::BAD_REQUEST, "invalid_out_path", &e.to_string()),
     };
@@ -1444,6 +1501,195 @@ async fn api_pairing_claim_handler(
             };
             json_error(status, code, &err.to_string())
         }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct DialogOpenReq {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    filters: Vec<(String, Vec<String>)>,
+    #[serde(default)]
+    multiple: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct DialogSaveReq {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    default_name: Option<String>,
+    #[serde(default)]
+    filters: Vec<(String, Vec<String>)>,
+}
+
+async fn api_dialog_open_handler(
+    State(state): State<AppState>,
+    Json(req): Json<DialogOpenReq>,
+) -> Response {
+    let res = tokio::task::spawn_blocking(move || {
+        let mut dlg = rfd::FileDialog::new();
+        if let Some(t) = req.title.filter(|s| !s.trim().is_empty()) {
+            dlg = dlg.set_title(&t);
+        }
+        for (label, exts) in &req.filters {
+            let ext_refs: Vec<&str> = exts.iter().map(String::as_str).collect();
+            if !ext_refs.is_empty() {
+                dlg = dlg.add_filter(label, &ext_refs);
+            }
+        }
+        if req.multiple {
+            dlg.pick_files().unwrap_or_default()
+        } else {
+            dlg.pick_file().into_iter().collect()
+        }
+    })
+    .await;
+
+    let files = match res {
+        Ok(f) => f,
+        Err(e) => {
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "dialog_open_error",
+                &e.to_string(),
+            )
+        }
+    };
+    if files.is_empty() {
+        return Json(json!({ "canceled": true, "path": null, "paths": [] })).into_response();
+    }
+    let mut paths = Vec::with_capacity(files.len());
+    {
+        let mut guard = state.picked_paths.lock().unwrap_or_else(|e| e.into_inner());
+        for f in files {
+            let canon = std::fs::canonicalize(&f).unwrap_or(f);
+            paths.push(canon.display().to_string());
+            guard.insert(canon);
+        }
+    }
+    let first = paths.first().cloned();
+    Json(json!({ "canceled": false, "path": first, "paths": paths })).into_response()
+}
+
+async fn api_dialog_save_handler(
+    State(state): State<AppState>,
+    Json(req): Json<DialogSaveReq>,
+) -> Response {
+    let res = tokio::task::spawn_blocking(move || {
+        let mut dlg = rfd::FileDialog::new();
+        if let Some(t) = req.title.filter(|s| !s.trim().is_empty()) {
+            dlg = dlg.set_title(&t);
+        }
+        if let Some(dn) = req.default_name.filter(|s| !s.trim().is_empty()) {
+            dlg = dlg.set_file_name(&dn);
+        }
+        for (label, exts) in &req.filters {
+            let ext_refs: Vec<&str> = exts.iter().map(String::as_str).collect();
+            if !ext_refs.is_empty() {
+                dlg = dlg.add_filter(label, &ext_refs);
+            }
+        }
+        dlg.save_file()
+    })
+    .await;
+
+    let Some(file) = (match res {
+        Ok(f) => f,
+        Err(e) => {
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "dialog_save_error",
+                &e.to_string(),
+            )
+        }
+    }) else {
+        return Json(json!({ "canceled": true, "path": null })).into_response();
+    };
+    let resolved = if file.exists() {
+        std::fs::canonicalize(&file).unwrap_or(file)
+    } else if let (Some(parent), Some(fname)) = (file.parent(), file.file_name()) {
+        std::fs::canonicalize(parent)
+            .map(|p| p.join(fname))
+            .unwrap_or(file)
+    } else {
+        file
+    };
+    state
+        .picked_paths
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(resolved.clone());
+    Json(json!({ "canceled": false, "path": resolved.display().to_string() })).into_response()
+}
+
+async fn api_models_import_handler(State(state): State<AppState>) -> Response {
+    let models_dir = state.models_dir.clone();
+    let res = tokio::task::spawn_blocking(move || -> Result<Option<(String, PathBuf, u64)>, String> {
+        let Some(src) = rfd::FileDialog::new()
+            .set_title("Importar modelo (.gguf / .safetensors)")
+            .add_filter("Modelos IA", &["gguf", "safetensors"])
+            .pick_file()
+        else {
+            return Ok(None);
+        };
+        let raw_name = src
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| "Nombre de archivo inválido".to_string())?
+            .to_string();
+        if !is_safe_single_filename(&raw_name) {
+            return Err("Nombre de archivo inseguro".to_string());
+        }
+        std::fs::create_dir_all(&models_dir).map_err(|e| e.to_string())?;
+        let mut dst = models_dir.join(&raw_name);
+        let mut final_name = raw_name.clone();
+        if dst.exists() {
+            let src_canon = std::fs::canonicalize(&src).ok();
+            let dst_canon = std::fs::canonicalize(&dst).ok();
+            if src_canon.is_some() && src_canon == dst_canon {
+                let bytes = std::fs::metadata(&dst).map(|m| m.len()).unwrap_or(0);
+                return Ok(Some((final_name, dst, bytes)));
+            }
+            let stem = Path::new(&raw_name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("modelo");
+            let ext = Path::new(&raw_name)
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("gguf");
+            for idx in 1..=999 {
+                let candidate_name = format!("{stem}-{idx}.{ext}");
+                let candidate_path = models_dir.join(&candidate_name);
+                if !candidate_path.exists() {
+                    final_name = candidate_name;
+                    dst = candidate_path;
+                    break;
+                }
+            }
+        }
+        let bytes = std::fs::copy(&src, &dst).map_err(|e| e.to_string())?;
+        Ok(Some((final_name, dst, bytes)))
+    })
+    .await;
+
+    match res {
+        Ok(Ok(None)) => Json(json!({ "canceled": true })).into_response(),
+        Ok(Ok(Some((imported, path, bytes)))) => Json(json!({
+            "canceled": false,
+            "imported": imported,
+            "path": path.display().to_string(),
+            "bytes": bytes
+        }))
+        .into_response(),
+        Ok(Err(e)) => json_error(StatusCode::BAD_REQUEST, "import_failed", &e),
+        Err(e) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "import_join_error",
+            &e.to_string(),
+        ),
     }
 }
 

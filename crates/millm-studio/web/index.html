@@ -766,10 +766,11 @@
                 <div class="status-line">Copiá un archivo <code>.gguf</code> en: <code id="modelsDirPath" style="color:var(--text);">./modelos</code></div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="primary btn-sm" id="bannerImportModelBtn" type="button">Importar modelo…</button>
                 <button class="secondary btn-sm" id="openModelsDirBtn" type="button">Abrir carpeta</button>
                 <button class="secondary btn-sm" id="copyModelsDirBtn" type="button">Copiar ruta</button>
                 <button class="secondary btn-sm" id="bannerGoTrainBtn" type="button">Entrenar mi modelo</button>
-                <button class="primary btn-sm" id="bannerGoModelsBtn" type="button">Modelos y Hardware</button>
+                <button class="secondary btn-sm" id="bannerGoModelsBtn" type="button">Modelos y Hardware</button>
               </div>
             </div>
           </div>
@@ -939,7 +940,10 @@
               <div class="row">
                 <div class="col">
                   <label for="trBaseModel">Modelo base (archivo local o ID Hugging Face)</label>
-                  <input id="trBaseModel" list="trLocalModelsDatalist" value="Qwen/Qwen2.5-1.5B-Instruct" placeholder="Qwen/Qwen2.5-1.5B-Instruct o tu .safetensors" />
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <input id="trBaseModel" list="trLocalModelsDatalist" value="Qwen/Qwen2.5-1.5B-Instruct" placeholder="Qwen/Qwen2.5-1.5B-Instruct o tu .safetensors" style="flex:1;min-width:0;" />
+                    <button class="secondary btn-sm" id="btnPickTrBase" type="button" style="flex-shrink:0;">Elegir…</button>
+                  </div>
                   <datalist id="trLocalModelsDatalist"></datalist>
                 </div>
                 <div class="col">
@@ -1033,7 +1037,10 @@
             <div class="row" style="margin-bottom:12px;">
               <div class="col">
                 <label for="stTargetModel">Modelo objetivo (Hugging Face o checkpoint local)</label>
-                <input id="stTargetModel" value="Qwen/Qwen2.5-1.5B-Instruct" placeholder="Qwen/Qwen3-4B-Instruct o ./modelos/modelo.safetensors" />
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <input id="stTargetModel" value="Qwen/Qwen2.5-1.5B-Instruct" placeholder="Qwen/Qwen3-4B-Instruct o elegí un archivo" style="flex:1;min-width:0;" />
+                  <button class="secondary btn-sm" id="btnPickStTarget" type="button" style="flex-shrink:0;">Elegir…</button>
+                </div>
               </div>
               <div class="col">
                 <label for="stPreset">Modo / Preset</label>
@@ -1070,9 +1077,9 @@
             <strong style="display:block;margin-bottom:4px;">Aplicación instantánea en Streaming Local Rust (&lt; 200 MB RAM)</strong>
             <p class="status-line" style="margin:0 0 12px;">Si ya tenés el checkpoint <code>.safetensors</code> y su vector de direcciones <code>.safetensors</code> en tu carpeta local de modelos, aplicalo acá mismo sin Python ni GPU.</p>
             <div class="row" style="margin-bottom:12px;">
-              <div class="col"><label for="stLocalModel">Modelo (.safetensors en modelos/)</label><input id="stLocalModel" placeholder="modelo.safetensors" /></div>
-              <div class="col"><label for="stLocalDirs">Direcciones (.safetensors)</label><input id="stLocalDirs" placeholder="direcciones.safetensors" /></div>
-              <div class="col"><label for="stLocalOut">Archivo de salida</label><input id="stLocalOut" value="modelo_abliterated.safetensors" /></div>
+              <div class="col"><label for="stLocalModel">Modelo (.safetensors)</label><div style="display:flex;gap:6px;align-items:center;"><input id="stLocalModel" placeholder="Elegí un .safetensors" style="flex:1;min-width:0;" /><button class="secondary btn-sm" id="btnPickStLocalModel" type="button" style="flex-shrink:0;">Elegir…</button></div></div>
+              <div class="col"><label for="stLocalDirs">Direcciones (.safetensors)</label><div style="display:flex;gap:6px;align-items:center;"><input id="stLocalDirs" placeholder="Elegí direcciones" style="flex:1;min-width:0;" /><button class="secondary btn-sm" id="btnPickStLocalDirs" type="button" style="flex-shrink:0;">Elegir…</button></div></div>
+              <div class="col"><label for="stLocalOut">Archivo de salida</label><div style="display:flex;gap:6px;align-items:center;"><input id="stLocalOut" value="modelo_abliterated.safetensors" style="flex:1;min-width:0;" /><button class="secondary btn-sm" id="btnPickStLocalOut" type="button" style="flex-shrink:0;">Guardar…</button></div></div>
             </div>
             <button class="secondary" id="btnRunLocalSteer" type="button">Aplicar abliteración en streaming local</button>
             <pre id="steerLocalOut" style="margin-top:10px;">Listo para procesar en streaming.</pre>
@@ -1087,7 +1094,10 @@
           <div class="card-box">
             <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:12px;">
               <strong>Inventario local (.gguf / .safetensors)</strong>
-              <button class="secondary btn-sm" id="refreshModelsBtn" type="button">Actualizar</button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="primary btn-sm" id="importModelsBtn" type="button">Importar modelo…</button>
+                <button class="secondary btn-sm" id="refreshModelsBtn" type="button">Actualizar</button>
+              </div>
             </div>
             <table>
               <thead><tr><th>Archivo</th><th>Formato</th><th>Quant</th><th>Tamaño</th><th>RAM est.</th><th>4 GB PC</th></tr></thead>
@@ -1103,8 +1113,8 @@
           <div class="card-box">
             <p class="status-line" style="margin:0 0 12px;">Fusión BTM en streaming tensor-por-tensor vía memmap2 (&lt; 200 MB RAM pico).</p>
             <div class="row" style="margin-bottom:12px;">
-              <div class="col"><label>Base (.safetensors)</label><input id="mBase" placeholder="base.safetensors" /></div>
-              <div class="col"><label>Ramas (separadas por coma)</label><input id="mBranches" placeholder="chat.safetensors,code.safetensors" /></div>
+              <div class="col"><label>Base (.safetensors)</label><div style="display:flex;gap:6px;align-items:center;"><input id="mBase" placeholder="Opcional: elegí base" style="flex:1;min-width:0;" /><button class="secondary btn-sm" id="btnPickMBase" type="button" style="flex-shrink:0;">Elegir…</button></div></div>
+              <div class="col"><label>Ramas (separadas por coma)</label><div style="display:flex;gap:6px;align-items:center;"><input id="mBranches" placeholder="Elegí 1 o más .safetensors" style="flex:1;min-width:0;" /><button class="secondary btn-sm" id="btnPickMBranches" type="button" style="flex-shrink:0;">Elegir…</button></div></div>
             </div>
             <div class="row" style="margin-bottom:12px;">
               <div class="col">
@@ -1117,7 +1127,7 @@
                   <option value="linear">Linear Soup</option>
                 </select>
               </div>
-              <div class="col"><label>Salida</label><input id="mOut" value="merged_ties.safetensors" /></div>
+              <div class="col"><label>Salida</label><div style="display:flex;gap:6px;align-items:center;"><input id="mOut" value="merged_ties.safetensors" style="flex:1;min-width:0;" /><button class="secondary btn-sm" id="btnPickMOut" type="button" style="flex-shrink:0;">Guardar…</button></div></div>
               <div class="col"><label>Density</label><input id="mDensity" type="number" step="0.05" value="0.5" /></div>
             </div>
             <button class="primary" id="runMergeBtn" type="button">Ejecutar merge streaming</button>
@@ -1965,6 +1975,74 @@
       document.getElementById('steerLocalOut').textContent = JSON.stringify(await resp.json(), null, 2);
       loadHealthAndModels();
     });
+
+    async function pickOpenFile(targetId, opts = {}) {
+      const resp = await fetch('/api/dialog/open', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          title: opts.title || 'Elegir archivo',
+          filters: opts.filters || [['SafeTensors', ['safetensors']]],
+          multiple: Boolean(opts.multiple)
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok || data.canceled) return;
+      const el = document.getElementById(targetId);
+      if (!el) return;
+      if (opts.multiple && Array.isArray(data.paths)) {
+        el.value = data.paths.join(',');
+      } else if (data.path) {
+        el.value = data.path;
+      }
+    }
+
+    async function pickSaveFile(targetId, opts = {}) {
+      const resp = await fetch('/api/dialog/save', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          title: opts.title || 'Guardar archivo como',
+          default_name: opts.defaultName || 'salida.safetensors',
+          filters: opts.filters || [['SafeTensors', ['safetensors']]]
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok || data.canceled || !data.path) return;
+      const el = document.getElementById(targetId);
+      if (el) el.value = data.path;
+    }
+
+    async function importLocalModelFile(btn) {
+      const prev = btn ? btn.textContent : '';
+      if (btn) { btn.disabled = true; btn.textContent = 'Importando…'; }
+      try {
+        const resp = await fetch('/api/models/import', { method: 'POST', headers: authOnlyHeaders() });
+        const data = await resp.json();
+        if (resp.ok && !data.canceled) {
+          if (btn) btn.textContent = 'Importado';
+          await loadHealthAndModels();
+          await loadAuthAndTrainerOverview();
+        } else if (!resp.ok && btn) {
+          btn.textContent = 'Error';
+        }
+      } catch (_) {
+        if (btn) btn.textContent = 'Error';
+      } finally {
+        if (btn) setTimeout(() => { btn.disabled = false; btn.textContent = prev; }, 1600);
+      }
+    }
+
+    document.getElementById('bannerImportModelBtn')?.addEventListener('click', (ev) => importLocalModelFile(ev.currentTarget));
+    document.getElementById('importModelsBtn')?.addEventListener('click', (ev) => importLocalModelFile(ev.currentTarget));
+    document.getElementById('btnPickTrBase')?.addEventListener('click', () => pickOpenFile('trBaseModel', { title: 'Elegir modelo base local', filters: [['Modelos IA', ['safetensors', 'gguf']]] }));
+    document.getElementById('btnPickStTarget')?.addEventListener('click', () => pickOpenFile('stTargetModel', { title: 'Elegir checkpoint local', filters: [['SafeTensors', ['safetensors']]] }));
+    document.getElementById('btnPickStLocalModel')?.addEventListener('click', () => pickOpenFile('stLocalModel', { title: 'Elegir modelo .safetensors', filters: [['SafeTensors', ['safetensors']]] }));
+    document.getElementById('btnPickStLocalDirs')?.addEventListener('click', () => pickOpenFile('stLocalDirs', { title: 'Elegir direcciones .safetensors', filters: [['SafeTensors', ['safetensors']]] }));
+    document.getElementById('btnPickStLocalOut')?.addEventListener('click', () => pickSaveFile('stLocalOut', { title: 'Guardar modelo abliterado', defaultName: 'modelo_abliterated.safetensors', filters: [['SafeTensors', ['safetensors']]] }));
+    document.getElementById('btnPickMBase')?.addEventListener('click', () => pickOpenFile('mBase', { title: 'Elegir modelo base (.safetensors)', filters: [['SafeTensors', ['safetensors']]] }));
+    document.getElementById('btnPickMBranches')?.addEventListener('click', () => pickOpenFile('mBranches', { title: 'Elegir ramas (.safetensors)', filters: [['SafeTensors', ['safetensors']]], multiple: true }));
+    document.getElementById('btnPickMOut')?.addEventListener('click', () => pickSaveFile('mOut', { title: 'Guardar modelo fusionado', defaultName: 'merged_ties.safetensors', filters: [['SafeTensors', ['safetensors']]] }));
 
     document.getElementById('refreshModelsBtn').addEventListener('click', loadHealthAndModels);
     document.getElementById('refreshMetricsBtn').addEventListener('click', loadMetrics);
